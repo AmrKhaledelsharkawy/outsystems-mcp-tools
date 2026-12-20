@@ -8,7 +8,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { canonicalJson, FLOWS_FILE, readMeta, writeFileAtomic } from "../graph/io.js";
-import { OsgraphToolError } from "../servicestudio/types.js";
+import { OsgraphToolError } from "../errors.js";
 import { FLOWS_SCHEMA_VERSION, type FlowsArtifact } from "./build.js";
 
 export { FLOWS_FILE };

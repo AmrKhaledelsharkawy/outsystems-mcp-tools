@@ -11,7 +11,7 @@ import { resolveScopeSnapshotPath, writeFileAtomic } from "../graph/index.js";
 import type { LayerRules } from "../layers/rules.js";
 import { rawManifestPath } from "../rebuild/raw.js";
 import { reextractScope } from "../reextract.js";
-import { OsgraphToolError } from "../servicestudio/types.js";
+import { OsgraphToolError } from "../errors.js";
 import {
   ADAPTER_SCHEMA_VERSION,
   FLOW_SECTIONS,

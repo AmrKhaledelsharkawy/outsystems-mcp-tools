@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Snapshot, SnapshotLink, SnapshotNode } from "../graph/types.js";
-import { OsgraphToolError } from "../servicestudio/types.js";
+import { OsgraphToolError } from "../errors.js";
 import { DEFAULT_SUGGESTION_LIMIT, didYouMean, suggestNames } from "../suggest.js";
 import { loadSnapshot, parseInput, permissiveShape, runTool, scopeArg, type OsgraphTool } from "./tool.js";
 

@@ -21,7 +21,7 @@ import { listViolations } from "./layers/violations.js";
 import type { LayerRules } from "./layers/rules.js";
 import { readRawModule, RawCaptureError, type RawManifestEntry, type RawModuleCapture } from "./rebuild/raw.js";
 import type { ScopeDefinition } from "./scopes/store.js";
-import { OsgraphToolError } from "./servicestudio/types.js";
+import { OsgraphToolError } from "./errors.js";
 import type { FlowNamedText, NamedText, RestMethodNamedText } from "./extract/index.js";
 
 export interface ReextractOptions {

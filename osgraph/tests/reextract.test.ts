@@ -1,23 +1,21 @@
 /**
  * F4: `flows.json` as a scope artifact, and the offline `reextract` path (ADR-0012).
  *
- * The contract under test is the one the whole design rests on: re-extracting from `raw/` with no
- * Service Studio reproduces what the live rebuild produced, **byte for byte** in the snapshot, with
- * only `meta.json`'s clock fields free to differ.
+ * The contract under test: re-extracting from `raw/` is deterministic, byte for byte in the snapshot,
+ * with only `meta.json`'s clock fields free to differ.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadLayerRules } from "../src/layers/rules.js";
-import { rebuildScope, stageModule, type RebuildResult } from "../src/rebuild/rebuild.js";
-import { reextractScope } from "../src/reextract.js";
+import { reextractScope, type ReextractResult } from "../src/reextract.js";
 import { listRawModules, rawManifestPath } from "../src/rebuild/raw.js";
 import { flowsPath, readFlowsState, requireFlows, type FlowsArtifact } from "../src/flows/index.js";
 import { metaPath } from "../src/graph/io.js";
-import { OsgraphToolError } from "../src/servicestudio/types.js";
+import { OsgraphToolError } from "../src/errors.js";
 import { parseArgs } from "../src/cli/args.js";
-import { demoPortalModule, fakeSession, syntheticXModule } from "./rebuild.fake.js";
+import { captureModules, demoPortalModule, syntheticXModule } from "./rebuild.fake.js";
 
 const rules = loadLayerRules();
 const dirs: string[] = [];
@@ -37,7 +35,7 @@ const laterNow = (): Date => new Date("2026-10-31T09:30:00.000Z");
 interface LiveRun {
   graphDir: string;
   snapshotPath: string;
-  result: RebuildResult;
+  result: ReextractResult;
   graph: string;
   flows: FlowsArtifact;
 }
@@ -45,26 +43,18 @@ interface LiveRun {
 async function liveRebuild(now = fixedNow): Promise<LiveRun> {
   const graphDir = join(tmp(), "graphs");
   const snapshotPath = join(graphDir, "demo", "graph.json");
-  const session = fakeSession([demoPortalModule({ referencedOnly: false }), syntheticXModule()]);
-  const outcome = await rebuildScope({
-    scope,
-    snapshotPath,
-    session,
-    rules,
-    now,
-    retryDelayMs: 0,
-    rawGraphDir: graphDir
-  });
+  captureModules(graphDir, "demo", [demoPortalModule({ referencedOnly: false }), syntheticXModule()], now().toISOString());
+  const result = reextractScope({ scope, graphDir, snapshotPath, rules, now });
   return {
     graphDir,
     snapshotPath,
-    result: outcome.result,
+    result,
     graph: readFileSync(snapshotPath, "utf8"),
     flows: JSON.parse(readFileSync(flowsPath(snapshotPath), "utf8")) as FlowsArtifact
   };
 }
 
-describe("rebuild writes flows.json", () => {
+describe("reextract writes flows.json", () => {
   it("builds the artifact beside the snapshot and reports its counts", async () => {
     const run = await liveRebuild();
     expect(existsSync(flowsPath(run.snapshotPath))).toBe(true);
@@ -84,17 +74,14 @@ describe("rebuild writes flows.json", () => {
     expect(run.flows.unknownNodeTypes).toEqual([]);
     expect(run.flows.parseErrorCount).toBe(0);
 
-    expect(run.result.flows).toMatchObject({
-      path: flowsPath(run.snapshotPath),
+    expect(run.result).toMatchObject({
       flowActionCount: run.flows.flowActionCount,
       flowNodeCount: run.flows.flowNodeCount,
       unknownNodeCount: 0,
       parseErrorCount: 0,
       missingCaptures: []
     });
-    const portal = run.result.perModule.find((m) => m.module === "demoportal");
-    expect(portal?.flows).toMatchObject({ unknownNodeCount: 0, parseErrorCount: 0 });
-    expect(portal?.flows?.flowActionCount).toBeGreaterThan(0);
+    expect(run.result.modules.find((m) => m.module === "demoportal")?.flowActionCount).toBeGreaterThan(0);
   });
 
   it("keeps graph.json free of flow data, so the Graphify contract is untouched (ADR-0001/0010)", async () => {
@@ -106,46 +93,16 @@ describe("rebuild writes flows.json", () => {
     expect(run.graph).not.toContain("connectors");
   });
 
-  it("writes no flows.json when the rebuild took no raw capture", async () => {
-    const graphDir = join(tmp(), "graphs");
-    const snapshotPath = join(graphDir, "demo", "graph.json");
-    const session = fakeSession([demoPortalModule(), syntheticXModule()]);
-    const outcome = await rebuildScope({ scope, snapshotPath, session, rules, now: fixedNow, retryDelayMs: 0 });
-    expect(existsSync(flowsPath(snapshotPath))).toBe(false);
-    expect(outcome.result.flows).toBeUndefined();
-  });
-
-  it("is deterministic: two rebuilds give byte-identical flows.json", async () => {
+  it("is deterministic: two runs give byte-identical flows.json", async () => {
     const a = await liveRebuild();
     const b = await liveRebuild();
     expect(readFileSync(flowsPath(b.snapshotPath), "utf8")).toBe(readFileSync(flowsPath(a.snapshotPath), "utf8"));
   });
 
-  it("finalizes flows on the staged path too", async () => {
-    const graphDir = join(tmp(), "graphs");
-    const snapshotPath = join(graphDir, "demo", "graph.json");
-    for (const module of scope.modules) {
-      const session = fakeSession([demoPortalModule({ referencedOnly: false }), syntheticXModule()]);
-      const staged = await stageModule({
-        scope,
-        module,
-        graphDir,
-        snapshotPath,
-        session,
-        rules,
-        now: fixedNow,
-        retryDelayMs: 0
-      });
-      if (module === scope.modules[scope.modules.length - 1]) expect(staged.finalized).toBe(true);
-    }
-    const flows = JSON.parse(readFileSync(flowsPath(snapshotPath), "utf8")) as FlowsArtifact;
-    expect(flows.perModule.map((m) => m.module)).toEqual(["demoportal", "x"]);
-    expect(flows.flowNodeCount).toBeGreaterThan(0);
-  });
 });
 
-describe("reextract reproduces a live rebuild offline", () => {
-  it("writes a byte-identical graph.json and flows.json from raw/ alone", async () => {
+describe("reextract from raw captures", () => {
+  it("rewrites a byte-identical graph.json and flows.json from raw/ alone", async () => {
     const live = await liveRebuild();
 
     // Nothing from the live run is reused: a fresh snapshot path, no session, no reader, no token.
@@ -161,8 +118,8 @@ describe("reextract reproduces a live rebuild offline", () => {
     expect(JSON.parse(readFileSync(flowsPath(live.snapshotPath), "utf8"))).toEqual(live.flows);
     expect(result.nodeCount).toBe(live.result.nodeCount);
     expect(result.edgeCount).toBe(live.result.edgeCount);
-    expect(result.flowActionCount).toBe(live.result.flows?.flowActionCount);
-    expect(result.flowNodeCount).toBe(live.result.flows?.flowNodeCount);
+    expect(result.flowActionCount).toBe(live.result.flowActionCount);
+    expect(result.flowNodeCount).toBe(live.result.flowNodeCount);
     expect(result.missingCaptures).toEqual([]);
     expect(result.modules.map((m) => m.module)).toEqual(["demoportal", "x"]);
   });
@@ -194,24 +151,6 @@ describe("reextract reproduces a live rebuild offline", () => {
     const flows = JSON.parse(readFileSync(flowsPath(live.snapshotPath), "utf8")) as FlowsArtifact;
     expect(flows.graphRebuiltAt).toBe(laterNow().toISOString());
     expect(readFlowsState(live.snapshotPath).state).toBe("ok");
-  });
-
-  it("carries the live run's element-read skips through, so the offline snapshot claims no more than was read", async () => {
-    const graphDir = join(tmp(), "graphs");
-    const snapshotPath = join(graphDir, "demo", "graph.json");
-    const session = fakeSession([demoPortalModule({ referencedOnly: false }), syntheticXModule()], {
-      failures: { "getScreen:demoportal:SignIn": Infinity }
-    });
-    const live = await rebuildScope({ scope, snapshotPath, session, rules, now: fixedNow, retryDelayMs: 0, rawGraphDir: graphDir });
-    const before = readFileSync(snapshotPath, "utf8");
-    expect(live.result.skippedElements).toContainEqual({
-      module: "demoportal",
-      kind: "Screen",
-      name: "SignIn",
-      reason: "TOOL_ERROR"
-    });
-    reextractScope({ scope, graphDir, snapshotPath, rules, now: fixedNow });
-    expect(readFileSync(snapshotPath, "utf8")).toBe(before);
   });
 
   it("names a module with no raw capture instead of quietly producing a thinner graph", async () => {

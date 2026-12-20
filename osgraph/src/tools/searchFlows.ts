@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { requireFlows, type FlowsArtifact } from "../flows/index.js";
-import { OsgraphToolError } from "../servicestudio/types.js";
+import { OsgraphToolError } from "../errors.js";
 import { parseInput, permissiveShape, runTool, scopeArg, type OsgraphTool, type ToolContext } from "./tool.js";
 
 /** Which kinds of text a search looks at. */

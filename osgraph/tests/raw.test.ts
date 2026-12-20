@@ -6,11 +6,9 @@
  * `reextract` can disagree with a live rebuild without anybody noticing.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadLayerRules } from "../src/layers/rules.js";
-import { rebuildScope, stageModule } from "../src/rebuild/rebuild.js";
 import {
   IDENTITY_UNKNOWN_NOT_LISTED,
   IDENTITY_UNKNOWN_OLD_SCHEMA,
@@ -26,9 +24,7 @@ import {
   recoverRawDir,
   type RawManifest
 } from "../src/rebuild/raw.js";
-import { demoPortalModule, fakeSession, syntheticXModule } from "./rebuild.fake.js";
 
-const rules = loadLayerRules();
 const dirs: string[] = [];
 function tmp(): string {
   const d = mkdtempSync(join(tmpdir(), "osgraph-raw-"));
@@ -39,8 +35,6 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-const scope = { name: "demo", modules: ["demoportal", "x"] };
-const fixedNow = (): Date => new Date("2026-10-30T12:00:00.000Z");
 
 describe("raw path encoding", () => {
   it("escapes every separator, wildcard and dot a name could carry", () => {
@@ -175,140 +169,6 @@ describe("readRawModule failure modes", () => {
   });
 });
 
-describe("rebuild captures raw texts", () => {
-  it("writes one file per fetched text, byte-equal to what the reader returned", async () => {
-    const graphDir = join(tmp(), "graphs");
-    const portal = demoPortalModule({ referencedOnly: false });
-    const x = syntheticXModule();
-    const session = fakeSession([portal, x]);
-    await rebuildScope({
-      scope,
-      snapshotPath: join(graphDir, "demo", "graph.json"),
-      session,
-      rules,
-      now: fixedNow,
-      retryDelayMs: 0,
-      rawGraphDir: graphDir
-    });
-
-    expect(listRawModules(graphDir, "demo")).toEqual(["demoportal", "x"]);
-
-    // Every text the fake served must be on disk with exactly those bytes.
-    const capture = readRawModule(graphDir, "demo", "demoportal");
-    expect(capture.manifest.moduleType).toBe("Reactive");
-    expect(capture.manifest.capturedAt).toBe(fixedNow().toISOString());
-    const byKindName = new Map(capture.texts.map((t) => [`${t.kind}/${t.name ?? ""}`, t]));
-    for (const [key, expected] of Object.entries(portal.texts)) {
-      const got = byKindName.get(key);
-      expect(got, `missing raw text for ${key}`).toBeDefined();
-      expect(got?.text).toBe(expected);
-    }
-    expect(byKindName.get("Entity/")?.text).toBe(portal.dataModel);
-    expect(byKindName.get("Structure/")?.text).toBe(portal.structures);
-
-    const xCapture = readRawModule(graphDir, "demo", "x");
-    expect(xCapture.texts.find((t) => t.name === "BL_IsCodePatternValid")?.text).toBe(x.texts["ServerAction/BL_IsCodePatternValid"]);
-    expect(xCapture.manifest.skipped).toEqual([]);
-  });
-
-  it("captures nothing when rawGraphDir is not given", async () => {
-    const graphDir = join(tmp(), "graphs");
-    const session = fakeSession([demoPortalModule(), syntheticXModule()]);
-    await rebuildScope({
-      scope,
-      snapshotPath: join(graphDir, "demo", "graph.json"),
-      session,
-      rules,
-      now: fixedNow,
-      retryDelayMs: 0
-    });
-    expect(existsSync(join(graphDir, "demo", "raw"))).toBe(false);
-  });
-
-  it("names a skipped element in the manifest, with no file for it", async () => {
-    const graphDir = join(tmp(), "graphs");
-    const session = fakeSession([demoPortalModule({ referencedOnly: false }), syntheticXModule()], {
-      failures: { "getScreen:demoportal:SignIn": Infinity }
-    });
-    await rebuildScope({
-      scope,
-      snapshotPath: join(graphDir, "demo", "graph.json"),
-      session,
-      rules,
-      now: fixedNow,
-      retryDelayMs: 0,
-      rawGraphDir: graphDir
-    });
-    const capture = readRawModule(graphDir, "demo", "demoportal");
-    expect(capture.manifest.skipped).toEqual([{ kind: "Screen", name: "SignIn", reason: "TOOL_ERROR" }]);
-    expect(capture.texts.some((t) => t.name === "SignIn")).toBe(false);
-    // every other screen of the listing is still captured
-    expect(capture.texts.filter((t) => t.kind === "Screen").map((t) => t.name)).toEqual(["Home", "Catalog", "Contact", "Help"]);
-  });
-
-  it("captures on the staged path too, without being asked, since that is where re-reading hurts most", async () => {
-    const graphDir = join(tmp(), "graphs");
-    const session = fakeSession([demoPortalModule({ referencedOnly: false })]);
-    await stageModule({
-      scope,
-      module: "demoportal",
-      graphDir,
-      snapshotPath: join(graphDir, "demo", "graph.json"),
-      session,
-      rules,
-      now: fixedNow,
-      retryDelayMs: 0
-    });
-    expect(listRawModules(graphDir, "demo")).toEqual(["demoportal"]);
-    expect(statSync(rawManifestPath(graphDir, "demo", "demoportal")).isFile()).toBe(true);
-  });
-
-  it("a failed walk aborts its raw writer, so the same module can be staged again in this process", async () => {
-    const graphDir = join(tmp(), "graphs");
-    const stage = (session: ReturnType<typeof fakeSession>) =>
-      stageModule({
-        scope,
-        module: "demoportal",
-        graphDir,
-        snapshotPath: join(graphDir, "demo", "graph.json"),
-        session,
-        rules,
-        now: fixedNow,
-        retryDelayMs: 0
-      });
-    const failing = fakeSession([demoPortalModule({ referencedOnly: false })], { failures: { "getScreenNames:demoportal:": Infinity } });
-    await expect(stage(failing)).rejects.toThrow();
-    const parent = join(graphDir, "demo", "raw");
-    expect(existsSync(parent) ? readdirSync(parent).filter((n) => n.startsWith("%tmp-")) : []).toEqual([]);
-    // No RAW_CAPTURE_ACTIVE: the aborted writer released the module.
-    await stage(fakeSession([demoPortalModule({ referencedOnly: false })]));
-    expect(listRawModules(graphDir, "demo")).toEqual(["demoportal"]);
-  });
-
-  it("is deterministic: two rebuilds produce byte-identical raw files and manifests", async () => {
-    const run = async (): Promise<Record<string, string>> => {
-      const graphDir = join(tmp(), "graphs");
-      const session = fakeSession([demoPortalModule({ referencedOnly: false }), syntheticXModule()]);
-      await rebuildScope({
-        scope,
-        snapshotPath: join(graphDir, "demo", "graph.json"),
-        session,
-        rules,
-        now: fixedNow,
-        retryDelayMs: 0,
-        rawGraphDir: graphDir
-      });
-      const out: Record<string, string> = {};
-      for (const module of listRawModules(graphDir, "demo")) {
-        out[`${module}/manifest.json`] = readFileSync(rawManifestPath(graphDir, "demo", module), "utf8");
-        for (const t of readRawModule(graphDir, "demo", module).texts) out[`${module}/${t.file}`] = t.text;
-      }
-      return out;
-    };
-    expect(await run()).toEqual(await run());
-  });
-});
-
 describe("module identity in the manifest (#61)", () => {
   const base = { moduleType: "Reactive", capturedAt: "2026-10-30T12:00:00.000Z", referencedOnlyCount: 0, skipped: [] };
 
@@ -348,24 +208,6 @@ describe("module identity in the manifest (#61)", () => {
     expect(readFileSync(path, "utf8")).toBe(old);
   });
 
-  it("a full rebuild persists the listing's key and version for every module", async () => {
-    const dir = tmp();
-    const session = fakeSession([demoPortalModule({ referencedOnly: false }), syntheticXModule()]);
-    await rebuildScope({
-      scope: { name: "demo", modules: ["demoportal", "x"] },
-      snapshotPath: join(dir, "demo", "graph.json"),
-      session,
-      rules,
-      retryDelayMs: 0,
-      rawGraphDir: dir
-    });
-    for (const name of listRawModules(dir, "demo")) {
-      const { manifest } = readRawModule(dir, "demo", name);
-      expect(manifest.moduleKey).toBe(`key-${name}`);
-      expect(manifest.moduleVersion).toBe("1.0");
-      expect(manifest.moduleIdentityReason).toBeNull();
-    }
-  });
 });
 
 /** Every file under `dir` (relative path -> bytes), for byte-identity assertions. */
@@ -616,26 +458,5 @@ describe("atomic per-module capture (ADR-0015)", () => {
     expect(readRawModule(dir, "s", "M").texts[0]?.text).toBe("legacy");
   });
 
-  it("a rebuild aborted by a kind-level read failure leaves the previous capture byte-identical", async () => {
-    const graphDir = join(tmp(), "graphs");
-    const sc = { name: "demo", modules: ["x"] };
-    const snapshotPath = join(graphDir, "demo", "graph.json");
-    await rebuildScope({ scope: sc, snapshotPath, session: fakeSession([syntheticXModule()]), rules, now: fixedNow, retryDelayMs: 0, rawGraphDir: graphDir });
-    const before = snapshotDir(rawModuleDir(graphDir, "demo", "x"));
 
-    const changed = syntheticXModule();
-    for (const key of Object.keys(changed.texts)) changed.texts[key] = `${changed.texts[key]}\n// changed`;
-    const failing = fakeSession([changed], { failures: { "getStructures:x:": Infinity } });
-    await expect(
-      rebuildScope({ scope: sc, snapshotPath, session: failing, rules, now: fixedNow, retryDelayMs: 0, rawGraphDir: graphDir })
-    ).rejects.toMatchObject({ code: "KIND_READ_FAILED" });
-    expect(snapshotDir(rawModuleDir(graphDir, "demo", "x"))).toEqual(before);
-    expect(readRawModule(graphDir, "demo", "x").manifest.module).toBe("x");
-
-    // A subsequent successful capture is the fully new one.
-    await rebuildScope({ scope: sc, snapshotPath, session: fakeSession([changed]), rules, now: fixedNow, retryDelayMs: 0, rawGraphDir: graphDir });
-    const after = snapshotDir(rawModuleDir(graphDir, "demo", "x"));
-    expect(after).not.toEqual(before);
-    expect(Object.values(after).some((t) => t.includes("// changed"))).toBe(true);
-  });
 });

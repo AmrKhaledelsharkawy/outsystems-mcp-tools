@@ -10,7 +10,7 @@
  */
 import { spawn, type SpawnOptions } from "node:child_process";
 import { GRAPHIFY_VERSION } from "../graph/types.js";
-import { OsgraphToolError } from "../servicestudio/types.js";
+import { OsgraphToolError } from "../errors.js";
 import { resolveExecutable, type ResolvedExecutable } from "./resolve.js";
 
 export const GRAPHIFY_ALLOWED_SUBCOMMAND = "path";

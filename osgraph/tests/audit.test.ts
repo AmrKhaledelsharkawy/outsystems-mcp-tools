@@ -21,7 +21,7 @@ import {
   type TextSource
 } from "../src/audit/index.js";
 import { RAW_SCHEMA_VERSION, rawManifestPath, rawModuleDir, type RawModuleCapture } from "../src/rebuild/raw.js";
-import { parseArgs, REQUIRES_SERVICESTUDIO_AT_START, USAGE } from "../src/cli/args.js";
+import { parseArgs,  USAGE } from "../src/cli/args.js";
 
 const rules = loadLayerRules();
 const CW = "MOD_DEMO_Feat_CW";
@@ -316,7 +316,6 @@ describe("cli wiring", () => {
       command: "audit",
       options: { scope: "s", k: "5", seed: "abc" }
     });
-    expect(REQUIRES_SERVICESTUDIO_AT_START.audit).toBe(false);
     expect(USAGE).toContain("osgraph audit --scope");
   });
 });

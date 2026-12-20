@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { existsSync } from "node:fs";
 import { OSGRAPH_ID_PREFIX, type PathStep } from "../graphify/path.js";
-import { OsgraphToolError } from "../servicestudio/types.js";
+import { OsgraphToolError } from "../errors.js";
 import { DEFAULT_SUGGESTION_LIMIT, didYouMean, suggestNames } from "../suggest.js";
 import { loadSnapshot, parseInput, permissiveShape, runTool, scopeArg, type OsgraphTool, type ToolContext } from "./tool.js";
 

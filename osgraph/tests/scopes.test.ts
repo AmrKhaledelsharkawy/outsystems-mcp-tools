@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ScopeStore, defineScope, listScopes, readScope } from "../src/scopes/index.js";
-import { OsgraphToolError } from "../src/servicestudio/types.js";
+import { OsgraphToolError } from "../src/errors.js";
 
 const dirs: string[] = [];
 function tmp(): string {

@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalJson, writeFileAtomic } from "../graph/io.js";
-import { OsgraphToolError } from "../servicestudio/types.js";
+import { OsgraphToolError } from "../errors.js";
 import { SCOPE_NAME_RE, assertScopeName } from "./name.js";
 import { didYouMean, suggestNames } from "../suggest.js";
 

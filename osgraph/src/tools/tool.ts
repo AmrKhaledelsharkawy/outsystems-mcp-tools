@@ -1,14 +1,10 @@
-import { createFileStudioLock, defaultStudioLockPath, type StudioLock } from "../lock/studioLock.js";
 import { z, type ZodRawShape, type ZodType } from "zod";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { OsgraphConfigError, requireServiceStudioUrl, type OsgraphConfig } from "../config.js";
+import type { OsgraphConfig } from "../config.js";
 import { readGraphCompleteness, readSnapshot, resolveScopeSnapshotPath, type Snapshot } from "../graph/index.js";
 import { loadLayerRules, type LayerRules } from "../layers/rules.js";
 import { ScopeStore } from "../scopes/store.js";
-import type { ServiceStudioClient } from "../servicestudio/client.js";
-import { createServiceStudioClient } from "../servicestudio/token.js";
-import { OsgraphToolError, type TokenProvider } from "../servicestudio/types.js";
-import type { ServiceStudioReader, ServiceStudioSession } from "../rebuild/reader.js";
+import { OsgraphToolError } from "../errors.js";
 import { runGraphifyPath, type GraphifyPathResult, type RunGraphifyPathOptions } from "../graphify/path.js";
 import {
   NO_SNAPSHOT_COMPLETENESS,
@@ -17,42 +13,6 @@ import {
   type OsgraphError,
   type ToolResponse
 } from "../types.js";
-
-/**
- * ADR-0007/F1: rebuilds are serialized process-wide, and the gate answers the loser immediately
- * instead of queueing it. Justification: a live scope rebuild is minutes to hours of servicestudio
- * reads (no internal timeout), so a queued second call would hold its MCP `tools/call` open for that
- * whole time with no way to report progress or be cancelled — and rebuild is caller-triggered
- * (ADR-0002), so the caller is the right place to decide whether to wait. The structured
- * `REBUILD_IN_PROGRESS` keeps OSG-011's envelope (the loser still gets `graphCompleteness` for the
- * snapshot its next query will read).
- *
- * Since OSG-016 this gate is about **budget-sharing, not a race**. Concurrent reads are safe — the
- * discovery doc found no read-vs-read failure in ~250 concurrent calls (ADR-0013) — but the server
- * admits exactly 4 at once and that pool is per *process*, not per module or per rebuild. Two
- * concurrent rebuilds would therefore split one budget of 4 and each run at roughly half speed,
- * while making every progress figure meaningless. Do not relax it on the grounds that the race is
- * gone; the reason changed, the decision did not.
- */
-export interface RebuildGate {
-  /** True when the gate was free and is now held; the caller MUST `release()` in a `finally`. */
-  tryAcquire(): boolean;
-  release(): void;
-  readonly busy: boolean;
-}
-
-export function createRebuildGate(): RebuildGate {
-  let held = false;
-  return {
-    tryAcquire: () => (held ? false : ((held = true), true)),
-    release: () => {
-      held = false;
-    },
-    get busy() {
-      return held;
-    }
-  };
-}
 
 /** Context handed to every tool handler by the server. Every accessor is injectable for tests. */
 export interface ToolContext {
@@ -66,26 +26,8 @@ export interface ToolContext {
   scopeStore: ScopeStore;
   /** Diagnostic line sink; the server binds it to stderr. NEVER stdout (MCP transport). */
   log: (line: string) => void;
-  /**
-   * The servicestudio session for one rebuild. The default builds the client + token provider ONCE
-   * per context and hands every call the same instances (ADR-0007/F1, ADR-0013): the bounded-
-   * concurrency gate is instance state on the client, so a per-call client would give each tool call
-   * its own pool of 4 and overshoot the server's admission limit — which does not corrupt reads, but
-   * does inflate every call's latency into timeout territory. The server creates exactly one context,
-   * so "per context" is "per process", which is the unit the server's pool is measured in.
-   */
-  createSession: () => ServiceStudioSession;
   /** Runs `graphify path` (real spawn by default). */
   runGraphifyPath: (options: RunGraphifyPathOptions) => Promise<GraphifyPathResult>;
-  /** Process-wide `rebuild` serialization (ADR-0007/F1, ADR-0013: budget-sharing, not a race). */
-  rebuildGate: RebuildGate;
-  /** #64: cross-process Service Studio lock; taken by `rebuild` after the in-process gate. */
-  studioLock: StudioLock;
-  /**
-   * ADR-0004 secrecy: replaces every session token this process has held with `[redacted]`.
-   * Identity until a servicestudio client exists (no token can have leaked before then).
-   */
-  redactSecrets: (text: string) => string;
 }
 
 export interface ToolContextOverrides extends Partial<Omit<ToolContext, "config">> {
@@ -93,51 +35,8 @@ export interface ToolContextOverrides extends Partial<Omit<ToolContext, "config"
   layerRulesPath?: string;
 }
 
-/** What a shared session is built from: the reader every call goes through, and its token provider. */
-export interface SharedSessionParts {
-  reader: ServiceStudioReader;
-  tokenProvider: Pick<TokenProvider, "acquire" | "clear">;
-}
-
-/**
- * F1: hands out sessions that all share ONE reader and ONE token provider, built lazily on first use
- * and then memoised, so the client's bounded-concurrency gate (ADR-0013) and its `drain()` barrier
- * are genuinely process-wide instead of per tool call.
- *
- * `release()` is reference-counted so it is safe on a shared provider: the in-memory token is
- * cleared only when the last session using it has finished, never from under another one that is
- * still reading. A session counts as a holder from the moment it asks for the token, so a failed
- * `acquire()` still balances its own `release()` (`rebuildScope` releases in a `finally`).
- */
-export function createSharedSessionFactory(build: () => SharedSessionParts): () => ServiceStudioSession {
-  let shared: SharedSessionParts | undefined;
-  let holders = 0;
-  return () => {
-    shared ??= build();
-    const { reader, tokenProvider } = shared;
-    return {
-      reader,
-      acquire: async () => {
-        holders++;
-        return tokenProvider.acquire();
-      },
-      release: () => {
-        if (holders > 0) holders--;
-        if (holders === 0) tokenProvider.clear();
-      }
-    };
-  };
-}
-
 export function createToolContext(config: OsgraphConfig, overrides: ToolContextOverrides = {}): ToolContext {
   let rules: LayerRules | undefined;
-
-  let client: ServiceStudioClient | undefined;
-  const sharedSession = createSharedSessionFactory(() => {
-    const built = createServiceStudioClient(config);
-    client = built.client;
-    return { reader: built.client, tokenProvider: built.tokenProvider };
-  });
 
   const ctx: ToolContext = {
     config,
@@ -152,12 +51,7 @@ export function createToolContext(config: OsgraphConfig, overrides: ToolContextO
     snapshotPath: overrides.snapshotPath ?? ((scope: string) => resolveScopeSnapshotPath(config.graphDir, scope)),
     scopeStore: overrides.scopeStore ?? new ScopeStore(config.scopesDir),
     log: overrides.log ?? ((line: string) => process.stderr.write(`${line}\n`)),
-    createSession: overrides.createSession ?? sharedSession,
-    runGraphifyPath: overrides.runGraphifyPath ?? runGraphifyPath,
-    rebuildGate: overrides.rebuildGate ?? createRebuildGate(),
-    studioLock:
-      overrides.studioLock ?? createFileStudioLock({ path: defaultStudioLockPath(overrides.env ?? process.env) }),
-    redactSecrets: overrides.redactSecrets ?? ((text: string) => client?.redact(text) ?? text)
+    runGraphifyPath: overrides.runGraphifyPath ?? runGraphifyPath
   };
   return ctx;
 }
@@ -273,9 +167,7 @@ export function parseInput<T>(strict: z.ZodType<T>, args: Record<string, unknown
  * Runs a handler body and maps exceptions to error responses that still carry `graphCompleteness`
  * (OSG-011 — also on error responses, when a snapshot exists). `OsgraphToolError` keeps its code,
  * message and details verbatim (the client already redacted them); anything else becomes
- * `INTERNAL_ERROR` with its message passed through `ctx.redactSecrets` — it is the one error path
- * that can carry an arbitrary exception message, so it is the one that needs ADR-0004's secrecy
- * guarantee applied here rather than assumed (S6 audit F12).
+ * `INTERNAL_ERROR`.
  */
 export async function runTool<T>(
   ctx: ToolContext,
@@ -292,25 +184,11 @@ export async function runTool<T>(
       if (err.details !== undefined) error.details = err.details;
       return errorResponse(error, completeness);
     }
-    if (err instanceof OsgraphConfigError) {
-      // #7: a live tool dispatched without a usable servicestudio endpoint answers with the
-      // configuration error itself (CONFIG_MISSING / CONFIG_INVALID), never a downstream one.
-      return errorResponse({ code: err.code, message: err.message }, completeness);
-    }
     return errorResponse(
-      { code: "INTERNAL_ERROR", message: ctx.redactSecrets(err instanceof Error ? err.message : String(err)) },
+      { code: "INTERNAL_ERROR", message: err instanceof Error ? err.message : String(err) },
       completeness
     );
   }
-}
-
-/**
- * #7: the gate every tool that talks to Service Studio passes before it does anything else —
- * before the rebuild gate, the progress site or a session exist. Throws `OsgraphConfigError`
- * (which `runTool` answers as `CONFIG_MISSING` / `CONFIG_INVALID`). Offline tools never call it.
- */
-export function requireLiveEndpoint(ctx: ToolContext): string {
-  return requireServiceStudioUrl(ctx.config);
 }
 
 /** Reads a scope's snapshot; `SCOPE_NOT_FOUND` when neither snapshot nor scope file exists, else `SNAPSHOT_MISSING`. */
@@ -324,7 +202,7 @@ export function loadSnapshot(ctx: ToolContext, scope: string): { snapshot: Snaps
       if (!ctx.scopeStore.exists(scope)) ctx.scopeStore.read(scope); // throws SCOPE_NOT_FOUND
       throw new OsgraphToolError(
         "SNAPSHOT_MISSING",
-        `scope '${scope}' has no snapshot yet (expected ${path}); run rebuild({ scope: "${scope}" }) first`,
+        `scope '${scope}' has no snapshot yet (expected ${path}); build the scope first (reextract or import-oml)`,
         { scope, path }
       );
     }

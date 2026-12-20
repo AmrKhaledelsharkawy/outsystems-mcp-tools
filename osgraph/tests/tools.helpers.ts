@@ -8,12 +8,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vitest";
-import { DEFAULT_FETCH_CONCURRENCY, type OsgraphConfig } from "../src/config.js";
-import { createFileStudioLock } from "../src/lock/studioLock.js";
+import { type OsgraphConfig } from "../src/config.js";
 import { tools } from "../src/tools/index.js";
 import { createToolContext, type ToolContext, type ToolContextOverrides } from "../src/tools/tool.js";
 import type { ToolResponse } from "../src/types.js";
-import { demoPortalModule, fakeSession, syntheticXModule } from "./rebuild.fake.js";
 
 const dirs: string[] = [];
 export function tmp(): string {
@@ -32,21 +30,15 @@ export function makeCtx(overrides: ToolContextOverrides = {}): {
 } {
   const root = tmp();
   const config: OsgraphConfig = {
-    serviceStudioUrl: "http://127.0.0.1:41820/mcp",
-    tokenFile: undefined,
     graphDir: join(root, "graphs"),
     scopesDir: join(root, "scopes"),
-    graphifyBin: "graphify",
-    fetchConcurrency: DEFAULT_FETCH_CONCURRENCY
+    graphifyBin: "graphify"
   };
   const logs: string[] = [];
   const ctx = createToolContext(config, {
     env: {},
     now: () => new Date("2026-10-30T12:00:00.000Z"),
     log: (l) => logs.push(l),
-    createSession: () => fakeSession([demoPortalModule(), syntheticXModule()]),
-    // #64: never the machine-wide default lock path; parallel test files must not contend.
-    studioLock: createFileStudioLock({ path: join(root, "studio.lock") }),
     ...overrides
   });
   return { ctx, config, logs };

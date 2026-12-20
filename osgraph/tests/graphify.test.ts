@@ -19,7 +19,7 @@ import {
 } from "../src/graphify/path.js";
 import { resolveExecutable } from "../src/graphify/resolve.js";
 import { GRAPHIFY_VERSION } from "../src/graph/types.js";
-import { OsgraphToolError } from "../src/servicestudio/types.js";
+import { OsgraphToolError } from "../src/errors.js";
 
 const windows = process.platform === "win32";
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "fixtures");

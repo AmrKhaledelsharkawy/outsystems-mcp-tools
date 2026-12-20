@@ -3,7 +3,7 @@ import { parseId } from "../extract/ids.js";
 import { renderBinding, renderFlow, walkFlow } from "../flows/render.js";
 import { requireFlows, type FlowsArtifact } from "../flows/index.js";
 import type { Binding, FlowAction } from "../flows/types.js";
-import { OsgraphToolError } from "../servicestudio/types.js";
+import { OsgraphToolError } from "../errors.js";
 import { DEFAULT_SUGGESTION_LIMIT, didYouMean, suggestNames } from "../suggest.js";
 import { parseInput, permissiveShape, runTool, scopeArg, type OsgraphTool, type ToolContext } from "./tool.js";
 

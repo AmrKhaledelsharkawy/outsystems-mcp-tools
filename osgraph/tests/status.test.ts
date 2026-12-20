@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { computeGraphStatus, formatGraphStatus, type GraphStatusResult } from "../src/status/graphStatus.js";
-import { parseArgs, requiresServiceStudioAtStart, USAGE } from "../src/cli/args.js";
+import { parseArgs, USAGE } from "../src/cli/args.js";
 import { call, makeCtx, tool } from "./tools.helpers.js";
 
 function writeManifest(graphDir: string, scope: string, module: string, body: Record<string, unknown>): void {
@@ -153,21 +153,14 @@ describe("graphStatus", () => {
     expect(r.completeness.missingModules).toEqual(["Mod_Odd"]);
   });
 
-  it("is read-only: writes nothing and never creates a Studio session", async () => {
-    let sessions = 0;
-    const made = makeCtx({
-      createSession: () => {
-        sessions++;
-        throw new Error("graphStatus must not open a Studio session");
-      }
-    });
+  it("is read-only: writes nothing", async () => {
+    const made = makeCtx();
     defineDemo(made, ["Mod_A"]);
     writeManifest(made.config.graphDir, "demo", "Mod_A", v2());
     const before = snapshotFiles(made.config.graphDir);
     const first = await call("graphStatus", { scope: "demo" }, made.ctx);
     const second = await call("graphStatus", { scope: "demo" }, made.ctx);
     expect(JSON.stringify(first)).toBe(JSON.stringify(second)); // stable JSON
-    expect(sessions).toBe(0);
     expect(snapshotFiles(made.config.graphDir)).toEqual(before);
     expect(readFileSync(join(made.config.scopesDir, "demo.json"), "utf8")).toContain("Mod_A");
   });
@@ -191,7 +184,6 @@ describe("graphStatus", () => {
   });
 
   it("CLI: `status` is an offline command documented in --help", () => {
-    expect(requiresServiceStudioAtStart("status")).toBe(false);
     expect(parseArgs(["status", "--scope", "demo", "--json"])).toEqual({ command: "status", options: { scope: "demo", json: "true" } });
     expect(USAGE).toContain("osgraph status --scope");
   });

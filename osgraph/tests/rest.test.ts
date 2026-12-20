@@ -14,13 +14,12 @@ import { loadLayerRules } from "../src/layers/rules.js";
 import { listViolations } from "../src/layers/violations.js";
 import { parseId } from "../src/extract/ids.js";
 import { restModeOf, splitIntegrations } from "../src/rest/split.js";
-import { rebuildScope } from "../src/rebuild/rebuild.js";
 import { listRawModules, readRawModule, rawManifestPath } from "../src/rebuild/raw.js";
 import { buildGetFlowResult } from "../src/tools/getFlow.js";
 import { computeImpact } from "../src/tools/queryImpact.js";
 import { flowsPath, type FlowsArtifact } from "../src/flows/index.js";
 import { reextractScope } from "../src/reextract.js";
-import { app, fakeSession, type FakeModule } from "./rebuild.fake.js";
+import { app, captureModules, type FakeModule } from "./rebuild.fake.js";
 
 const rules = loadLayerRules();
 const dirs: string[] = [];
@@ -203,26 +202,20 @@ describe("rest ids", () => {
   });
 });
 
-describe("rebuild with REST (#90)", () => {
+describe("import with REST (#90)", () => {
   async function run() {
     const dir = mkdtempSync(join(tmpdir(), "osgraph-rest-"));
     dirs.push(dir);
     const snapshotPath = join(dir, "demo", "graph.json");
-    const session = fakeSession(modules());
-    const outcome = await rebuildScope({ scope, snapshotPath, session, rules, retryDelayMs: 0, rawGraphDir: dir });
+    captureModules(dir, "demo", modules());
+    const outcome = reextractScope({ scope, graphDir: dir, snapshotPath, rules, now: () => new Date("2026-10-30T12:00:00.000Z") });
     const snapshot = JSON.parse(readFileSync(snapshotPath, "utf8")) as {
       nodes: Array<{ id: string; kind?: string; layer?: string; label?: string; module?: string }>;
       links: Array<{ source: string; target: string; relation?: string }>;
     };
     const flows = JSON.parse(readFileSync(flowsPath(snapshotPath), "utf8")) as FlowsArtifact;
-    return { dir, session, outcome, snapshot, flows, snapshotPath };
+    return { dir, outcome, snapshot, flows, snapshotPath };
   }
-
-  it("reads integrations for _API and _IS modules only", async () => {
-    const { session } = await run();
-    const reads = session.reader.calls.filter((c) => c.tool === "getIntegrations").map((c) => c.module).sort();
-    expect(reads).toEqual(["MOD_DEMO_Orders_API", "MOD_DEMO_Payments_IS"]);
-  });
 
   it("captures raw/<module>/RestAPI/<Api>/<Method>.txt and lists them in the manifest", async () => {
     const { dir } = await run();
@@ -301,17 +294,5 @@ describe("rebuild with REST (#90)", () => {
     expect(out.actions[0].nodeCount).toBe(3);
     const consumed = buildGetFlowResult(flows, { scope: "demo", element: "osgraph://MOD_DEMO_Payments_IS/ConsumedRestMethod/PaymentsApi/Charge" });
     expect(consumed.actions[0].kind).toBe("ConsumedRestMethod");
-  });
-
-  it("reextract reproduces the live graph and flows byte for byte", async () => {
-    const { dir, snapshotPath } = await run();
-    const liveGraph = readFileSync(snapshotPath, "utf8");
-    const liveFlows = JSON.parse(readFileSync(flowsPath(snapshotPath), "utf8")) as FlowsArtifact;
-    reextractScope({ scope, graphDir: dir, snapshotPath, rules, now: () => new Date("2026-10-30T12:00:00.000Z") });
-    const again = JSON.parse(readFileSync(snapshotPath, "utf8")) as { nodes: unknown[]; links: unknown[] };
-    expect(again.nodes).toEqual(JSON.parse(liveGraph).nodes);
-    expect(again.links).toEqual(JSON.parse(liveGraph).links);
-    const flows2 = JSON.parse(readFileSync(flowsPath(snapshotPath), "utf8")) as FlowsArtifact;
-    expect(flows2.modules).toEqual(liveFlows.modules);
   });
 });

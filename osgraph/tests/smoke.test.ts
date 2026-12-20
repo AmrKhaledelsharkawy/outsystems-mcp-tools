@@ -13,11 +13,7 @@ import { ScopeStore } from "../src/scopes/store.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cliPath = join(here, "..", "dist", "cli.js");
-const URL = "http://127.0.0.1:41820/mcp";
-/** Discard port: refused immediately, so `rebuild` can never reach a live Service Studio from a test. */
-const DEAD_URL = "http://127.0.0.1:9/mcp";
 const EXPECTED_TOOLS = [
-  "rebuild",
   "queryPath",
   "queryImpact",
   "listViolations",
@@ -60,88 +56,7 @@ describe("osgraph CLI smoke", () => {
     expect(existsSync(cliPath)).toBe(true);
   });
 
-  // #7 (command-scoped configuration). This test used to assert that the server exited 2 at start
-  // when OSGRAPH_SERVICESTUDIO_URL was unset. That unconditional check is gone on purpose: the
-  // offline tools must start with no Service Studio anywhere. What survives is the same CONFIG_MISSING
-  // message — on stderr at start, and as the live tool's answer when `rebuild` is dispatched.
-  it("with OSGRAPH_SERVICESTUDIO_URL unset: the server starts, offline tools answer, rebuild refuses with CONFIG_MISSING", async () => {
-    const root = mkdtempSync(join(tmpdir(), "osgraph-smoke-nourl-"));
-    const scopesDir = join(root, "scopes");
-    const graphDir = join(root, "graphs");
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [cliPath],
-      env: cleanEnv({ OSGRAPH_GRAPH_DIR: graphDir, OSGRAPH_SCOPES_DIR: scopesDir, OSGRAPH_PROGRESS_SITE: "off" }),
-      stderr: "pipe"
-    });
-    let stderr = "";
-    transport.stderr?.on("data", (d) => (stderr += String(d)));
-    const client = new Client({ name: "osgraph-smoke", version: "0.0.0" });
-    const callJson = async (name: string, args: Record<string, unknown>) => {
-      const res = await client.callTool({ name, arguments: args });
-      const content = res.content as Array<{ type: string; text: string }>;
-      return {
-        isError: res.isError === true,
-        body: JSON.parse(content[0]!.text) as { result?: unknown; error?: { code: string; message: string } }
-      };
-    };
-    try {
-      await client.connect(transport);
-      expect((await client.listTools()).tools).toHaveLength(9);
-
-      const def = await callJson("defineScope", { name: "demo", modules: ["MOD_Demo_X_BL"] });
-      expect(def.isError).toBe(false);
-      const list = await callJson("listScopes", {});
-      expect(list.isError).toBe(false);
-      expect(list.body.result).toMatchObject({ count: 1 });
-      const missing = await callJson("listViolations", { scope: "demo" });
-      expect(missing.body.error?.code).toBe("SNAPSHOT_MISSING");
-
-      const rb = await callJson("rebuild", { scope: "demo" });
-      expect(rb.isError).toBe(true);
-      expect(rb.body.error?.code).toBe("CONFIG_MISSING");
-      expect(rb.body.error?.message).toContain("OSGRAPH_SERVICESTUDIO_URL");
-
-      // Refused on dispatch: no session was ever built, so no token was ever asked for.
-      expect(stderr).not.toContain("rebuild: acquiring session token");
-      // ...and the user was told at start, on stderr (stdout is the MCP transport).
-      expect(stderr).toContain("CONFIG_MISSING");
-      expect(stderr).toContain("OSGRAPH_SERVICESTUDIO_URL");
-    } finally {
-      await client.close();
-      rmSync(root, { recursive: true, force: true });
-    }
-  }, 20_000);
-
-  it("with OSGRAPH_SERVICESTUDIO_URL not an http(s) URL: the server starts and rebuild refuses with CONFIG_INVALID", async () => {
-    const root = mkdtempSync(join(tmpdir(), "osgraph-smoke-badurl-"));
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [cliPath],
-      env: cleanEnv({
-        OSGRAPH_SERVICESTUDIO_URL: "not-a-url",
-        OSGRAPH_GRAPH_DIR: join(root, "graphs"),
-        OSGRAPH_SCOPES_DIR: join(root, "scopes"),
-        OSGRAPH_PROGRESS_SITE: "off"
-      }),
-      stderr: "pipe"
-    });
-    const client = new Client({ name: "osgraph-smoke", version: "0.0.0" });
-    try {
-      await client.connect(transport);
-      await client.callTool({ name: "defineScope", arguments: { name: "demo", modules: ["MOD_Demo_X_BL"] } });
-      const res = await client.callTool({ name: "rebuild", arguments: { scope: "demo" } });
-      expect(res.isError).toBe(true);
-      const body = JSON.parse((res.content as Array<{ text: string }>)[0]!.text) as { error?: { code: string; message: string } };
-      expect(body.error?.code).toBe("CONFIG_INVALID");
-      expect(body.error?.message).toContain("not-a-url");
-    } finally {
-      await client.close();
-      rmSync(root, { recursive: true, force: true });
-    }
-  }, 20_000);
-
-  it("offline `reextract` runs to completion with OSGRAPH_SERVICESTUDIO_URL unset", async () => {
+  it("offline `reextract` runs to completion with no Service Studio configured", async () => {
     const root = mkdtempSync(join(tmpdir(), "osgraph-smoke-reextract-"));
     const scopesDir = join(root, "scopes");
     const graphDir = join(root, "graphs");
@@ -185,12 +100,12 @@ describe("osgraph CLI smoke", () => {
     }
   }, 20_000);
 
-  it("serves all nine tools over stdio; listScopes on an empty workspace answers with graphCompleteness", async () => {
+  it("serves all eight tools over stdio; listScopes on an empty workspace answers with graphCompleteness", async () => {
     const root = mkdtempSync(join(tmpdir(), "osgraph-smoke-"));
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [cliPath],
-      env: cleanEnv({ OSGRAPH_SERVICESTUDIO_URL: URL, OSGRAPH_GRAPH_DIR: join(root, "graphs"), OSGRAPH_SCOPES_DIR: join(root, "scopes") }),
+      env: cleanEnv({ OSGRAPH_GRAPH_DIR: join(root, "graphs"), OSGRAPH_SCOPES_DIR: join(root, "scopes") }),
       stderr: "pipe"
     });
     const client = new Client({ name: "osgraph-smoke", version: "0.0.0" });
@@ -200,7 +115,7 @@ describe("osgraph CLI smoke", () => {
       const { tools } = await client.listTools();
       const names = tools.map((t) => t.name).sort();
       expect(names).toEqual([...EXPECTED_TOOLS].sort());
-      expect(tools).toHaveLength(9);
+      expect(tools).toHaveLength(8);
 
       const res = await client.callTool({ name: "listScopes", arguments: {} });
       expect(res.isError).toBeFalsy();
@@ -225,7 +140,7 @@ describe("osgraph CLI smoke", () => {
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [cliPath],
-      env: cleanEnv({ OSGRAPH_SERVICESTUDIO_URL: DEAD_URL, OSGRAPH_GRAPH_DIR: graphDir, OSGRAPH_SCOPES_DIR: scopesDir }),
+      env: cleanEnv({ OSGRAPH_GRAPH_DIR: graphDir, OSGRAPH_SCOPES_DIR: scopesDir }),
       stderr: "pipe"
     });
     let stderr = "";
@@ -296,8 +211,8 @@ describe("osgraph CLI smoke", () => {
       // F2: the SDK must NOT answer a bad call itself — every rejection comes back in osgraph's own
       // envelope, with graphCompleteness, rather than as a bare MCP -32602 input-validation error.
       for (const [name, args, field] of [
-        ["rebuild", {}, "scope"],
-        ["rebuild", { scope: 7 }, "scope"],
+        ["queryImpact", {}, "scope"],
+        ["queryImpact", { scope: 7 }, "scope"],
         ["queryImpact", { scope: "demo", nodeId: "osgraph://Nope", direction: "sideways" }, "direction"],
         ["queryImpact", { scope: "demo", nodeId: "osgraph://Nope", direction: "dependents", maxDepth: 0 }, "maxDepth"],
         ["defineScope", { name: "d2", modules: [] }, "modules"],
@@ -311,14 +226,6 @@ describe("osgraph CLI smoke", () => {
         expect(typeof bad.body.graphCompleteness.skippedCount).toBe("number");
       }
 
-      // rebuild against an unreachable servicestudio URL fails fast with a structured error (no snapshot change)
-      const before = readFileSync(join(graphDir, "demo", "graph.json"), "utf8");
-      const rb = await callJson<Resp<unknown>>("rebuild", { scope: "demo" });
-      expect(rb.isError).toBe(true);
-      expect(["SERVICESTUDIO_UNREACHABLE", "TOKEN_EXPIRED"]).toContain(rb.body.error?.code);
-      expect(readFileSync(join(graphDir, "demo", "graph.json"), "utf8")).toBe(before);
-      expect(rb.body.graphCompleteness.skippedCount).toBe(1);
-      expect(stderr).toContain("rebuild: acquiring session token");
     } finally {
       await client.close();
       rmSync(root, { recursive: true, force: true });

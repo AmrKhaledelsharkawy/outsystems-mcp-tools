@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { buildToolArgs, CliUsageError, formatQueryResponse, runQueryCommand } from "../src/cli/query.js";
-import { parseArgs, requiresServiceStudioAtStart, USAGE } from "../src/cli/args.js";
+import { parseArgs, USAGE } from "../src/cli/args.js";
 import { canonicalJson, type Snapshot } from "../src/graph/index.js";
 import { FLOWS_SCHEMA_VERSION, type FlowsArtifact } from "../src/flows/build.js";
 import { writeFlows } from "../src/flows/io.js";
@@ -174,7 +174,7 @@ describe("did-you-mean on UNKNOWN_NODE / SCOPE_NOT_FOUND", () => {
   });
 
   it("queryPath: graphify's UNKNOWN_NODE is enriched with suggestions read from the snapshot", async () => {
-    const { OsgraphToolError } = await import("../src/servicestudio/types.js");
+    const { OsgraphToolError } = await import("../src/errors.js");
     const { ctx } = makeCtx({
       runGraphifyPath: async () => {
         throw new OsgraphToolError("UNKNOWN_NODE", "No node matching", { from: "x" });
@@ -300,16 +300,8 @@ describe("offline CLI mirrors", () => {
     expect(viaCli.error).toBeUndefined();
   });
 
-  it("works with Service Studio shut: no session is ever created and no endpoint is needed", async () => {
-    let sessions = 0;
-    const { ctx, config } = makeCtx({
-      createSession: () => {
-        sessions++;
-        throw new Error("Service Studio must not be touched");
-      },
-      runGraphifyPath: pathRunner
-    });
-    (config as { serviceStudioUrl?: string }).serviceStudioUrl = undefined;
+  it("answers every query command from the snapshot alone", async () => {
+    const { ctx } = makeCtx({ runGraphifyPath: pathRunner });
     install(ctx);
     installFlows(ctx);
     for (const [cmd, opts] of [
@@ -320,8 +312,6 @@ describe("offline CLI mirrors", () => {
       const r = await runQueryCommand(cmd, { ...opts }, ctx);
       expect(r.error, `${cmd}: ${r.error?.message}`).toBeUndefined();
     }
-    expect(sessions).toBe(0);
-    for (const c of ["impact", "flow", "path"]) expect(requiresServiceStudioAtStart(c)).toBe(false);
   });
 
   it("human-readable output: results, truncation notice, and error suggestions", async () => {

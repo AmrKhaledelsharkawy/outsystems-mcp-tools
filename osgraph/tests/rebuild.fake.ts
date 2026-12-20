@@ -1,20 +1,37 @@
 /**
- * Fixture-backed `ServiceStudioReader` double for rebuild tests (no network, no token).
+ * Fixture modules and a capture writer for tests (no Service Studio, no reader executable).
  *
  * Serves **synthetic** modules only — `demoportal`, `demoservices`, `x` and the generated `wide` —
- * so this file and every test that drives it can be published (see `PROVENANCE.md`). The verbatim
- * captures of a real module that this fake used to serve now live in the local-only
- * `rebuild.capture.fake.ts`, beside the tests that still need them.
+ * so this file and every test that uses it can be published (see `PROVENANCE.md`).
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { unfence } from "../src/extract/index.js";
-import type { ServiceStudioReader, ServiceStudioSession } from "../src/rebuild/reader.js";
-import { OsgraphToolError, ServiceStudioCallError, type ServiceStudioApp, type ServiceStudioElementName } from "../src/servicestudio/types.js";
-import { TOKEN_EXPIRED_MESSAGE } from "../src/servicestudio/client.js";
+import { RawModuleWriter, type RawElementKind } from "../src/rebuild/raw.js";
+import { restMethodName, restModeOf, splitIntegrations } from "../src/rest/split.js";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
+
+export interface ServiceStudioApp {
+  key: string;
+  name: string;
+  kind: string;
+  version: string;
+  description: string;
+  isOpen: boolean;
+  isReference: boolean;
+  moduleType: string;
+}
+
+/** One entry of a module's element listing. */
+export interface ServiceStudioElementName {
+  Name: string;
+  Description?: string;
+  UIFlow?: string;
+  IsReferenced?: boolean;
+  [extra: string]: unknown;
+}
 /**
  * Reads a fixture text with its line endings normalised to LF first. A fixture checked out on a
  * Windows runner (`core.autocrlf=true`) arrives as CRLF and the same file on ubuntu as LF; without
@@ -183,155 +200,58 @@ export function syntheticWideModule(count: number, name = "wide"): FakeModule {
   };
 }
 
-export interface RecordedRead {
-  tool: string;
-  module: string;
-  name?: string;
-}
 
-export interface FakeReaderOptions {
-  /** `<tool>:<module>:<name>` → how many times to fail with a ServiceStudioCallError before succeeding (Infinity = always). */
-  failures?: Record<string, number>;
-  /** Apps returned by listApps; defaults to every module's app. */
-  apps?: ServiceStudioApp[];
-  /** Throw this from listApps (session-level failure). */
-  listAppsError?: Error;
-  /**
-   * Milliseconds to hold a call before it answers (OSG-016 §A6). This is how a test makes the
-   * fake answer in a deliberately different order from the one it was asked in: with a pool of
-   * width 4 and a delay that grows as the name shrinks, completion order is a shuffle of dispatch
-   * order, and every determinism assertion in `rebuild.test.ts` is a comparison against the serial
-   * run's bytes. Default: no delay (dispatch order ≈ completion order).
-   */
-  delayMs?: (call: RecordedRead) => number;
-}
-
-export class FakeReader implements ServiceStudioReader {
-  readonly calls: RecordedRead[] = [];
-  /** The same calls in the order they ANSWERED. Differs from `calls` exactly when `delayMs` says so. */
-  readonly completions: RecordedRead[] = [];
-  private readonly modules = new Map<string, FakeModule>();
-  private readonly failures: Map<string, number>;
-  inFlight = 0;
-  maxInFlight = 0;
-  /** Per tool: calls of that tool in flight right now, and the most there ever were at once. */
-  readonly inFlightByTool = new Map<string, number>();
-  readonly maxInFlightByTool = new Map<string, number>();
-  /** How many times `drain()` was awaited (OSG-016 §B1). */
-  drainCalls = 0;
-  /** `inFlight` at the moment `drain()` was last entered — must be 0 by the time it resolves. */
-  inFlightAtDrain: number[] = [];
-
-  constructor(modules: FakeModule[], private readonly options: FakeReaderOptions = {}) {
-    for (const m of modules) this.modules.set(m.app.name, m);
-    this.failures = new Map(Object.entries(options.failures ?? {}));
-  }
-
-  private async serve<T>(tool: string, module: string, name: string | undefined, produce: (m: FakeModule) => T): Promise<T> {
-    this.calls.push({ tool, module, ...(name !== undefined ? { name } : {}) });
-    this.inFlight++;
-    this.maxInFlight = Math.max(this.maxInFlight, this.inFlight);
-    const toolInFlight = (this.inFlightByTool.get(tool) ?? 0) + 1;
-    this.inFlightByTool.set(tool, toolInFlight);
-    this.maxInFlightByTool.set(tool, Math.max(this.maxInFlightByTool.get(tool) ?? 0, toolInFlight));
-    try {
-      await Promise.resolve();
-      const delay = this.options.delayMs?.({ tool, module, ...(name !== undefined ? { name } : {}) }) ?? 0;
-      if (delay > 0) await new Promise((r) => setTimeout(r, delay));
-      const key = `${tool}:${module}:${name ?? ""}`;
-      const remaining = this.failures.get(key) ?? 0;
-      if (remaining > 0) {
-        this.failures.set(key, remaining - 1);
-        throw new ServiceStudioCallError({ toolName: tool, message: `${tool}: tool error: boom (${key})` });
+/**
+ * Writes one raw capture per module, the way an import does: each element text under its kind, the
+ * listing's `IsReferenced` entries left out, REST methods split from `integrations`.
+ */
+export function captureModules(
+  graphDir: string,
+  scope: string,
+  modules: FakeModule[],
+  capturedAt = "2026-10-30T12:00:00.000Z",
+  /** Elements whose read failed: left out of the capture and named in the manifest. */
+  skip: Array<{ module: string; kind: string; name: string }> = []
+): void {
+  for (const m of modules) {
+    const writer = new RawModuleWriter(graphDir, scope, m.app.name);
+    writer.add({ kind: "dataModel", manifestKind: "Entity", call: "fixture", text: m.dataModel });
+    writer.add({ kind: "structures", manifestKind: "Structure", call: "fixture", text: m.structures });
+    let referencedOnly = 0;
+    const skipped: Array<{ kind: string; name: string; reason: string }> = [];
+    const put = (kind: RawElementKind, entries: ServiceStudioElementName[], flowed: boolean): void => {
+      for (const e of entries) {
+        if (e.IsReferenced === true) {
+          referencedOnly++;
+          continue;
+        }
+        if (skip.some((x) => x.module === m.app.name && x.kind === kind && x.name === e.Name)) {
+          skipped.push({ kind, name: e.Name, reason: "TOOL_ERROR" });
+          continue;
+        }
+        const text = m.texts[`${kind}/${e.Name}`];
+        if (text === undefined) continue;
+        writer.add({ kind, manifestKind: kind, call: "fixture", name: e.Name, text, ...(flowed ? { uiFlow: e.UIFlow ?? "" } : {}) });
       }
-      const m = this.modules.get(module);
-      if (!m) throw new ServiceStudioCallError({ toolName: tool, message: `${tool}: unknown module ${module}` });
-      return produce(m);
-    } finally {
-      this.inFlight--;
-      this.inFlightByTool.set(tool, (this.inFlightByTool.get(tool) ?? 1) - 1);
-      this.completions.push({ tool, module, ...(name !== undefined ? { name } : {}) });
+    };
+    put("Screen", m.screens, true);
+    put("Block", m.blocks, true);
+    put("ClientAction", m.clientActions, false);
+    put("ServerAction", [...m.serverActions, ...(m.serviceActions ?? [])], false);
+    const mode = restModeOf(m.app.name);
+    if (mode !== undefined && m.integrations !== undefined) {
+      for (const x of splitIntegrations(m.integrations, mode)) {
+        const kind: RawElementKind = x.consumed ? "ConsumedRestMethod" : "RestMethod";
+        writer.add({ kind, manifestKind: kind, call: "fixture", name: restMethodName(x.api, x.method), text: x.text });
+      }
     }
-  }
-
-  /**
-   * The real client's `drain()` barrier (OSG-016 §B1), with the same contract: resolves only once
-   * nothing is in flight. Implemented here so a test can prove the rebuild awaits it before handing
-   * control back to a caller whose next move is `closeModule`.
-   */
-  async drain(): Promise<void> {
-    this.drainCalls++;
-    this.inFlightAtDrain.push(this.inFlight);
-    while (this.inFlight > 0) await new Promise((r) => setTimeout(r, 0));
-  }
-
-  private text(tool: string, module: string, kind: string, name: string): Promise<string> {
-    return this.serve(tool, module, name, (m) => {
-      const t = m.texts[`${kind}/${name}`];
-      if (t === undefined) throw new ServiceStudioCallError({ toolName: tool, message: `${tool}: no such ${kind} '${name}'` });
-      return t;
+    writer.writeManifest({
+      moduleType: m.app.moduleType,
+      capturedAt,
+      moduleKey: m.app.key,
+      moduleVersion: m.app.version,
+      referencedOnlyCount: referencedOnly,
+      skipped
     });
   }
-
-  async listApps(): Promise<ServiceStudioApp[]> {
-    this.calls.push({ tool: "listApps", module: "*" });
-    await Promise.resolve();
-    if (this.options.listAppsError) throw this.options.listAppsError;
-    return this.options.apps ?? [...this.modules.values()].map((m) => m.app);
-  }
-  getDataModel(m: string) { return this.serve("getDataModel", m, undefined, (x) => x.dataModel); }
-  getStructures(m: string) { return this.serve("getStructures", m, undefined, (x) => x.structures); }
-  getIntegrations(m: string) { return this.serve("getIntegrations", m, undefined, (x) => x.integrations ?? ""); }
-  getScreenNames(m: string) { return this.serve("getScreenNames", m, undefined, (x) => x.screens); }
-  getWebBlockNames(m: string) { return this.serve("getWebBlockNames", m, undefined, (x) => x.blocks); }
-  getActionNames(m: string, objectType: "client" | "server" | "service") {
-    // `serviceActions` is optional on a fixture: a module that declares none answers `[]`, which is
-    // what every pre-existing fixture must keep doing so their captures stay byte-identical.
-    return this.serve("getActionNames", m, objectType, (x) =>
-      objectType === "client" ? x.clientActions : objectType === "service" ? (x.serviceActions ?? []) : x.serverActions
-    );
-  }
-  getScreen(m: string, n: string) { return this.text("getScreen", m, "Screen", n); }
-  getWebBlock(m: string, n: string) { return this.text("getWebBlock", m, "Block", n); }
-  getClientAction(m: string, n: string) { return this.text("getClientAction", m, "ClientAction", n); }
-  getServerAction(m: string, n: string) { return this.text("getServerAction", m, "ServerAction", n); }
-  getServiceAction(m: string, n: string) { return this.text("getServiceAction", m, "ServerAction", n); }
-  getScreenNamesTraditional(m: string) { return this.serve("getScreenNamesTraditional", m, undefined, (x) => x.screens); }
-  getWebBlockNamesTraditional(m: string) { return this.serve("getWebBlockNamesTraditional", m, undefined, (x) => x.blocks); }
-  getScreenTraditional(m: string, n: string) { return this.text("getScreenTraditional", m, "Screen", n); }
-  getWebBlockTraditional(m: string, n: string) { return this.text("getWebBlockTraditional", m, "Block", n); }
-}
-
-export interface FakeSessionOptions extends FakeReaderOptions {
-  /** Make `acquire()` throw (e.g. TOKEN_EXPIRED). */
-  acquireError?: Error;
-  /** Token `acquire()` hands out; a distinctive value lets a test grep for it (ADR-0004 secrecy). */
-  token?: string;
-}
-
-export function fakeSession(
-  modules: FakeModule[],
-  options: FakeSessionOptions = {}
-): ServiceStudioSession & { reader: FakeReader; acquired: number; released: number; handedOut: string | undefined } {
-  const reader = new FakeReader(modules, options);
-  const session = {
-    reader,
-    acquired: 0,
-    released: 0,
-    handedOut: undefined as string | undefined,
-    async acquire() {
-      session.acquired++;
-      if (options.acquireError) throw options.acquireError;
-      session.handedOut = options.token ?? "token";
-      return session.handedOut;
-    },
-    release() {
-      session.released++;
-    }
-  };
-  return session;
-}
-
-export function tokenExpiredError(): OsgraphToolError {
-  return new OsgraphToolError("TOKEN_EXPIRED", TOKEN_EXPIRED_MESSAGE, { reason: "test" });
 }

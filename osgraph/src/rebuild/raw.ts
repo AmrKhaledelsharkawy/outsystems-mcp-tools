@@ -44,7 +44,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveScopeArtifactPaths } from "../graph/io.js";
-import { OsgraphToolError } from "../servicestudio/types.js";
+import { OsgraphToolError } from "../errors.js";
 
 /**
  * Staging / aside directory prefixes (ADR-0015). `%` is always followed by two hex digits in an

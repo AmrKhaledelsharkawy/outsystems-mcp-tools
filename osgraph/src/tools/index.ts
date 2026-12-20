@@ -1,6 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { toCallToolResult, type OsgraphTool, type ToolContext } from "./tool.js";
-import { rebuild } from "./rebuild.js";
 import { queryPath } from "./queryPath.js";
 import { queryImpact } from "./queryImpact.js";
 import { listViolations } from "./listViolations.js";
@@ -15,7 +14,6 @@ import { graphStatus } from "./graphStatus.js";
  * `getFlow` and `searchFlows` read `flows.json`; every other query tool reads `graph.json`.
  */
 export const tools: readonly OsgraphTool[] = [
-  rebuild,
   queryPath,
   queryImpact,
   listViolations,
