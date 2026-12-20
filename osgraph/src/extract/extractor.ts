@@ -36,6 +36,8 @@ const SYSTEM_ROLE_RE = /^var (\w+) = eSpace\.SystemRoles\.OfType<[\w.]*ISystemRo
 const LAMBDA_PARAM_RE = /^\(([\w.]+)\s+(\w+)\)\s*=>/;
 const VAR_DECL_RE = /^var (\w+) = /;
 const CREATE_RE = /^var (\w+) = \w+\.Create\w+(?:<[^>]*>)?\("([^"]+)"\)/;
+const DISABLED_NODE_RE = /^(\w+)\.IsDisabled = true;/;
+const NODE_ACTION_RE = /^(\w+)\.Action = (\w+);/;
 
 type VarEntry =
   | { t: "ref"; module: string }
@@ -140,6 +142,10 @@ export function extractText(text: string, ctx: TextContext): TextResult {
    * against that table, while still letting a declaration overwrite an entry as it is reached.
    */
   let collecting = false;
+  /** A call made only by disabled nodes is no edge; keys are `source target`. */
+  const disabledNodes = new Set(lines.flatMap((l) => DISABLED_NODE_RE.exec(l.trim())?.[1] ?? []));
+  const enabledCalls = new Set<string>();
+  const disabledCalls = new Set<string>();
 
   const resolveModule = (receiver: string): string | undefined => {
     if (receiver === "eSpace") return ctx.module;
@@ -222,8 +228,7 @@ export function extractText(text: string, ctx: TextContext): TextResult {
         }
         vars.set(varName, entry);
         if (entry.external && !collecting) externals.push(entry);
-        if (current) addEdge(entry, current.id);
-        continue;
+        continue; // declaring a dependency is not using it: the lines that use the var make the edge
       }
       // `var eSpace = <param>.GetESpace();` sits between the signature comment and its AddDependency.
       if (!/^var eSpace = /.test(line)) pendingSignature = undefined;
@@ -362,6 +367,12 @@ export function extractText(text: string, ctx: TextContext): TextResult {
 
       if (!current) continue;
 
+      const call = NODE_ACTION_RE.exec(line);
+      const callee = call ? vars.get(call[2]) : undefined;
+      if (call && callee?.t === "elem" && !collecting) {
+        (disabledNodes.has(call[1]) ? disabledCalls : enabledCalls).add(`${current.id} ${entryId(callee)}`);
+      }
+
       // Generic scan: any element var from the table used inside this element's block is an edge.
       const scanned = stripStringsAndComments(line);
       const declared = VAR_DECL_RE.exec(scanned)?.[1];
@@ -399,9 +410,14 @@ export function extractText(text: string, ctx: TextContext): TextResult {
     if (!nodes.has(node.id)) nodes.set(node.id, node);
   }
 
+  const live = edges.filter((e) => {
+    const key = `${e.source} ${e.target}`;
+    return e.relation !== "calls" || !disabledCalls.has(key) || enabledCalls.has(key);
+  });
+
   return {
     nodes: [...nodes.values()],
-    edges,
+    edges: live,
     skipped,
     anchors,
     lambdaFlowVar,
