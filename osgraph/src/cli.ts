@@ -3,6 +3,7 @@ import { loadConfig, OsgraphConfigError, requireServiceStudioUrl, type OsgraphCo
 import { resolveScopeSnapshotPath } from "./graph/io.js";
 import { loadLayerRules } from "./layers/rules.js";
 import { reextractScope } from "./reextract.js";
+import { createOmlRunner, importOml, requireExecutable } from "./oml/import.js";
 import { computeGraphStatus, formatGraphStatus } from "./status/graphStatus.js";
 import { auditScope, DEFAULT_K, DEFAULT_SEED, formatReport } from "./audit/index.js";
 import { buildKindReport, formatKindReport } from "./report/kinds.js";
@@ -19,6 +20,7 @@ import { createSharedSessionFactory, createToolContext } from "./tools/tool.js";
 import { DEFAULT_MAX_CONSECUTIVE_FAILURES, DEFAULT_MAX_OPEN, formatAge, refreshModule, refreshModules, runScope } from "./run/run.js";
 import { RunControl } from "./run/control.js";
 import { createInterface } from "node:readline";
+import { join } from "node:path";
 
 /** Environment alternative to the prompt (non-interactive starts). Never logged. */
 const ENV_CONTROL_PASSWORD = "OSGRAPH_CONTROL_PASSWORD";
@@ -90,6 +92,48 @@ function noteMissingEndpoint(config: OsgraphConfig): void {
 function fail(code: number, message: string): void {
   process.exitCode = code;
   process.stderr.write(`osgraph: ${message}\n`, () => process.exit(code));
+}
+
+async function runImportOml(config: OsgraphConfig, options: Record<string, string>): Promise<void> {
+  const { scope: scopeName, input } = options;
+  if (scopeName === undefined || scopeName === "true" || input === undefined || input === "true") {
+    fail(EXIT_USAGE, `import-oml needs --scope <name> and --input <folder>.\n${USAGE}`);
+    return;
+  }
+  const scope = readScope(config.scopesDir, scopeName);
+  const dryRun = options["dry-run"] === "true";
+  const result = await importOml({
+    scope,
+    inputDir: input,
+    outDir: options.out ?? join(options["graph-dir"] ?? config.graphDir, `${scope.name}-oml`),
+    rules: loadLayerRules(),
+    run: createOmlRunner(requireExecutable(options.reader)),
+    dryRun,
+    allowPartial: options["allow-partial"] === "true",
+    ...(options.quiet === "true" ? {} : { onProgress: (line: string) => process.stderr.write(`${line}\n`) })
+  });
+  if (options.json === "true") {
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  } else {
+    const gaps = result.modules.reduce((n, m) => n + m.gaps.length, 0);
+    const skipped = result.modules.reduce((n, m) => n + m.skipped, 0);
+    const lines = [
+      `import-oml '${result.scope}' (EXPERIMENTAL, graph only; oml ${result.omlVersion})`,
+      `  ${result.added.length} added, ${result.changed.length} changed, ${result.unchanged} unchanged, ` +
+        `${result.missing.length} missing, ${result.duplicates.length} duplicated, ${result.failed.length} failed`,
+      ...result.missing.map((m) => `  MISSING    ${m}`),
+      ...result.duplicates.map((d) => `  DUPLICATE  ${d.module}: ${d.files.join(", ")}`),
+      ...result.failed.map((f) => `  FAILED     ${f.file}: ${f.message}`),
+      result.written
+        ? `  graph.json ${result.nodeCount} nodes, ${result.edgeCount} edges, ${result.violationCount} violation(s), ` +
+          `${skipped} element(s) skipped, ${gaps} gap(s) -> ${result.outDir}`
+        : dryRun
+          ? "  dry run: nothing written"
+          : "  nothing written (use --allow-partial to accept missing modules)"
+    ];
+    process.stdout.write(`${lines.join("\n")}\n`);
+  }
+  if (!result.written && !dryRun) process.exitCode = EXIT_FATAL;
 }
 
 async function runReextract(config: OsgraphConfig, options: Record<string, string>): Promise<void> {
@@ -578,7 +622,11 @@ if (options.help === "true" || command === "help") {
   }
 
   if (config !== undefined) {
-    if (command === "reextract") {
+    if (command === "import-oml") {
+      runImportOml(config, options).catch((err: unknown) => {
+        fail(EXIT_FATAL, err instanceof Error ? err.message : String(err));
+      });
+    } else if (command === "reextract") {
       runReextract(config, options).catch((err: unknown) => {
         fail(EXIT_FATAL, err instanceof Error ? err.message : String(err));
       });

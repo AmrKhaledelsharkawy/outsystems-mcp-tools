@@ -5,6 +5,9 @@
 /** Error codes a tool response may carry. */
 export type OsgraphErrorCode =
   | "NOT_IMPLEMENTED"
+  | "READER_MISSING"
+  | "READER_FAILED"
+  | "OML_INPUT_MISSING"
   | "CONFIG_MISSING"
   | "CONFIG_INVALID"
   | "TOKEN_EXPIRED"

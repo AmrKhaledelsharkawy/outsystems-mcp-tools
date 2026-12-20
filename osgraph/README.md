@@ -654,3 +654,21 @@ pseudonymised; the raw discovery measurement logs are not published at all. See
 ## License
 
 MIT — see the [LICENSE](../LICENSE) at the repository root.
+
+## `import-oml` (experimental, graph only)
+
+```
+osgraph import-oml --scope <name> --input <folder> --reader <absolute path of the reader> [--dry-run] [--allow-partial]
+```
+
+Builds `graph.json` for a scope from local `.oml` files through a model-reader executable that is not bundled, using only `version`, `inspect` and `describe`. The import itself opens no module and reads no session token; it writes to `<graphDir>/<scope>-oml/` and never touches the live snapshot.
+
+This does not make osgraph standalone: live `rebuild` / `run` still need osopener and the session token manager, and exporting the `.oml` files still needs Service Studio.
+
+Not covered yet:
+
+- no `flows.json` (`getFlow` / `searchFlows` still need a live build);
+- external screen and block ids have no UI-flow segment;
+- `requires_role` from role checks inside server actions;
+- two blocks of one name in different flows cannot be told apart and are reported as skipped;
+- a structure used only through a list mapping is not linked.

@@ -190,6 +190,7 @@ describe2("requiresServiceStudioAtStart (#7: which CLI commands fail at start wi
     expect2(REQUIRES_SERVICESTUDIO_AT_START).toEqual({
       serve: false,
       reextract: false,
+      "import-oml": false,
       doctor: false,
       status: false,
       audit: false,
