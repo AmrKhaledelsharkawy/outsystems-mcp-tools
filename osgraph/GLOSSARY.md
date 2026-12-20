@@ -1,6 +1,8 @@
 # osgraph
 
-Deterministic, no-LLM dependency graph over a user-defined scope of OutSystems 11 modules open in Service Studio, exposed as its own MCP server.
+Deterministic, no-LLM dependency graph over a user-defined scope of OutSystems 11 modules, built from their `.oml` files and exposed as its own MCP server.
+
+> Terms below that describe reading modules through Service Studio (kind-level read, referenced-only entry, revision, manifest, watcher, dirty queue) belong to the live route removed by [ADR-0018](docs/adr/0018-graphs-are-built-from-module-files.md). They are kept so the older ADRs stay readable.
 
 ## Language
 
@@ -69,12 +71,12 @@ UI-to-logic wiring declared by a screen or block outside any Flow: a widget even
 _Avoid_: Wiring, hook, handler (unqualified), event
 
 **Raw capture**:
-Every element text one rebuild fetched for one module, written verbatim under `<graphDir>/<scope>/raw/<module>/` with a `manifest.json` naming each file's kind, element name and UI flow. The bytes are the **unwrapped** text the extractor was handed, which is what makes flow extraction a pure function over `raw/` and lets it be re-run offline (`reextract`) instead of costing another ≈11 minutes per module live. The manifest is written last, so a directory without one is an aborted capture and never read. Never a query input: the tools read `graph.json` and `flows.json`, never `raw/`.
+Every element text one import or rebuild captured for one module, written verbatim under `<graphDir>/<scope>/raw/<module>/` with a `manifest.json` naming each file's kind, element name and UI flow. The bytes are the **unwrapped** text the extractor was handed, which is what makes flow extraction a pure function over `raw/` and lets it be re-run offline (`reextract`) instead of costing another ≈11 minutes per module live. The manifest is written last, so a directory without one is an aborted capture and never read. Never a query input: the tools read `graph.json` and `flows.json`, never `raw/`.
 _Avoid_: Cache, dump, mirror
 
-**Rebuild**:
-The full deterministic extraction run over one scope: use a servicestudio MCP session, read every element of every scope module, parse edges, regenerate the snapshot. **Explicitly caller-triggered** (on module-open, and after a publish's merge completes) and still supported — it is how a baseline is built, how a re-read is forced, and the only path on a machine with no change source configured. It is no longer the *only* trigger: a **Watcher** also drives extraction from detected publishes ([ADR-0014](docs/adr/0014-publishes-detected-by-polling-a-current-state-read.md)), and the two share one machine-wide lease on the Studio GUI. A Rebuild reads every module in the scope; a watcher-driven extraction reads only the modules in the **Dirty queue**.
-_Avoid_: Refresh, sync, scan; and never use "rebuild" for a single-module watcher extraction
+**Import**:
+The full deterministic build of one scope from its `.oml` files (`osgraph import-oml`): each module is rendered as Model API code by a reader executable, stored as a raw capture, and the snapshot and flows are regenerated from the captures. Writes only under its own graph directory. **Rebuild** is the older name for the same result produced by reading Service Studio live (removed, ADR-0018).
+_Avoid_: Refresh, sync, scan
 
 **Revision**:
 An **opaque equality token** for one published version of one module, as reported by the authoritative current-state read ([ADR-0014](docs/adr/0014-publishes-detected-by-polling-a-current-state-read.md)). Compared for equality and nothing else: it is **never sorted, and never interpreted** — not as a number, not as a GUID's embedded time, not as a version string's parts, not as a timestamp. "Newest" is whatever the current-state read returns now, which is why a publish that *reverts* a module is an ordinary change. Carries the module's stable key and display name, the detector's observation time, and a real publish time only when the source can prove one.

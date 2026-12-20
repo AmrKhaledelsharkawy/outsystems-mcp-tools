@@ -5,6 +5,10 @@
 | [`adr/`](adr/) | **yes** | the decision record: numbered ADRs, each `accepted` or `superseded` |
 | `discovery/` | no — local-only | raw measurement logs from live Service Studio runs: scripts, per-call timings, per-module names listings |
 
+ADR-0018 changed how a graph is built: from module files, with the live read route removed. ADRs written
+for that route are marked `superseded`; what they measured and decided about the extractor, ids, raw
+captures and flows still stands where ADR-0018 says it does.
+
 ## Why the ADRs are published
 
 Every issue in the automatic-refresh backlog is written against this vocabulary and these

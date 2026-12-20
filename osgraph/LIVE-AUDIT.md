@@ -3,10 +3,9 @@
 `osgraph audit` measures how accurate a scope's graph is. Its agent half runs offline; this document
 is the human half, which needs Service Studio.
 
-**Requirements.** osgraph is not standalone. The scope's snapshot and `raw/` captures come from an
-`osgraph run` (which needs osopener to open the modules and the human-approved session token from the
-token manager). `osgraph audit` itself only reads those files: no Service Studio, no token. The human
-step below needs Service Studio open on the audited modules.
+**Requirements.** The scope's snapshot and `raw/` captures come from `osgraph import-oml` (or
+`reextract` over existing captures). `osgraph audit` itself only reads those files: no Service Studio,
+no token. The human step below needs Service Studio open on the audited modules.
 
 ## 1. Run the automatic half
 
@@ -28,12 +27,12 @@ osgraph audit --scope <scope> --k 20 --seed 1 --json > audit.json
   missing edges). Both are sample estimates: recall is a ratio inside the sample, not a population rate.
 
 Raw texts can be stale relative to the live module. If the capture is older than the module's last
-edit, rerun `osgraph run --scope <scope> --module <module>` first.
+publish, export the module again and rerun `osgraph import-oml` first.
 
 ## 2. Pick the modules
 
 Choose **three real modules, one per layer** (for example one `_CW`, one `_SL`, one `_BL`), each with
-a current capture. Open them in Service Studio (osopener's `openModule`, or by hand).
+a current capture. Open them in Service Studio by hand.
 
 ## 3. Compare with Studio's dependency list
 

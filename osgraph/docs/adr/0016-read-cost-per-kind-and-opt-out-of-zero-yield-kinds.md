@@ -1,5 +1,7 @@
 ---
-status: accepted
+status: superseded
+superseded-by: ADR-0018 (graphs are built from module files; the live read route is removed)
+date-superseded: 2026-12-20
 date: 2026-11-21
 extends: ADR-0007 (fewer calls), ADR-0013 (reads run four wide), ADR-0009 (placeholders)
 adds: per-kind `kinds` in `timings.json`; `osgraph kinds`; `OSGRAPH_SKIP_KINDS` / `OsgraphConfig.skipKinds`; `skippedKinds` in `meta.json`, the raw manifest and the rebuild result

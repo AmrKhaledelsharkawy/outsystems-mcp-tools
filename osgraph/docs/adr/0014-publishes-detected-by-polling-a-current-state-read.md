@@ -1,5 +1,7 @@
 ---
-status: accepted
+status: superseded
+superseded-by: ADR-0018 (graphs are built from module files; the live read route is removed)
+date-superseded: 2026-12-20
 date: 2026-11-06
 supersedes: ADR-0002 (rebuild is explicit and caller-triggered, not passively detected) — in full
 keeps: ADR-0002's finding that the servicestudio MCP exposes no publish event; the detector polls a *different* source

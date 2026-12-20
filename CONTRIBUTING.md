@@ -12,7 +12,7 @@ guessing which one is right.
 
 | Folder | What it is |
 |---|---|
-| `osgraph/` | MCP server: deterministic dependency graph over a chosen scope |
+| `osgraph/` | MCP server: deterministic dependency graph over a chosen scope, built from `.oml` files |
 | `osopener/` | MCP server: opens/closes modules in a running Service Studio (Windows-only) |
 | `outsystems-token-manager/` | Claude Code skill + hooks for the Service Studio session token |
 
@@ -28,18 +28,9 @@ new genuinely should be public, add it to the repository tree deliberately and
 
 ### Architecture decisions you must not undo
 
-- **osgraph is not standalone.** It needs **osopener** (`rebuild` can only read
-  modules that are *open* in Service Studio; anything else fails
-  `MODULES_NOT_OPEN`, and Studio exposes no API for opening one) and the
-  **outsystems-token-manager** (every Service Studio read needs a human-approved
-  session token; osgraph and osopener only *read* `token.txt` — neither calls
-  `createSessionToken`, because approving a session is a human act). State this in
-  any new README, install doc, ticket, ADR or PR that describes osgraph. The
-  dependency runs one way: osopener and the token manager need nothing from
+- **osgraph builds from module files** (`osgraph import-oml`, ADR-0018). It needs no Service Studio,
+  session token or osopener; those are independent tools. The files themselves come from outside
   osgraph.
-- **Service Studio reads run four-wide** (measured admission limit, ADR-0013), and
-  `reader.drain()` must be awaited before closing any module tab — closing a tab
-  with reads still queued is the one reproducible failure mode.
 - **Design-time and read-only.** Nothing here touches a running OutSystems app,
   its database or its runtime.
 - **OutSystems 11 only** (Service Studio 11.55.x, Traditional Web / Reactive). Not
@@ -70,11 +61,7 @@ not run tests yet (see issue #2). Any dependency you add must install cleanly on
 **both** the ubuntu and windows legs; a native module that cannot is a decision to
 document, not a CI leg to quietly break.
 
-**Known pre-existing failure:** `osgraph/tests/rebuild.test.ts` → *"A6.2b: the 4
-listings are one wave and the two module texts are another"*. It is a wave-ordering
-assertion over an in-memory fake, undiagnosed, and unrelated to current work.
-Baseline on `main` @ `5e665ce` is 553 passed / 1 failed / 2 skipped. Any *other*
-failure is yours.
+**Baseline:** no known failing test. Any failure is the change's own.
 
 **Live verification.** Replay and fixture tests only exercise the fake client's
 *assumptions* about the live Model API — they cannot catch a mismatch with

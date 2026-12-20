@@ -1,5 +1,7 @@
 ---
-status: accepted
+status: superseded
+superseded-by: ADR-0018 (graphs are built from module files; the live read route is removed)
+date-superseded: 2026-12-20
 supersedes: OSG-004 "Token lifecycle" and "Auth failure" bullets (when a token file is configured)
 ---
 

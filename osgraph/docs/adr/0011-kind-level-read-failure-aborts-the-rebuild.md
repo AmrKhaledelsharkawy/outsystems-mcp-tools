@@ -1,5 +1,7 @@
 ---
-status: accepted
+status: superseded
+superseded-by: ADR-0018 (graphs are built from module files; the live read route is removed)
+date-superseded: 2026-12-20
 revises: OSG-011 (scopes its skip-and-continue to element reads); adds one `OsgraphErrorCode`
 strengthens: ADR-0008 ("the names listing is mandatory input, not an optimisation"); ADR-0009 ("a full rebuild reads every listed element")
 ---

@@ -15,28 +15,20 @@ Three tools that make an AI agent useful against an **OutSystems 11** codebase
 
 | Folder | What it is |
 |---|---|
-| `osgraph/` | MCP server: deterministic dependency graph over a chosen scope; impact, path, layer violations, regex search inside action logic, live progress site |
+| `osgraph/` | MCP server: deterministic dependency graph over a chosen scope; impact, path, layer violations, regex search inside action logic; built from `.oml` files |
 | `osopener/` | MCP server: opens/closes modules in a running Service Studio via Windows UI Automation (win32-only by declaration) |
 | `outsystems-token-manager/` | Claude Code skill + hooks managing the human-approved Service Studio session token |
 
 ### Architecture facts that are not negotiable
 
-- **osgraph is not standalone.** It requires **osopener** (`rebuild` can only read
-  modules that are *open* in Service Studio — anything else fails
-  `MODULES_NOT_OPEN` — and Studio exposes no API for opening one) and the
-  **token manager** (every read needs a human-approved session token; osgraph and
-  osopener only ever *read* `token.txt`, neither calls `createSessionToken`,
-  because approving a session is a human act). Never document, package, describe
-  or reason about osgraph as if it were standalone — state the dependency in every
-  new README, install doc, ADR, ticket or PR body that describes osgraph.
-  The dependency is **one-way**: osopener and the token manager need nothing from
-  osgraph.
-- **Service Studio reads run four-wide** (measured admission limit, ADR-0013), and
-  `reader.drain()` must be awaited before any module tab is closed. Closing a tab
-  while reads are still queued is the one reproducible failure mode.
+- **osgraph builds from module files.** `osgraph import-oml` renders each `.oml` through a user-supplied
+  reader executable and stores raw captures; the extractor and flow parser do the rest (ADR-0018). It
+  opens no module and reads no token. osopener and the token manager are independent tools; neither is
+  needed by osgraph. Getting the `.oml` files is a separate step outside osgraph.
 - **Design-time only, read-only against Service Studio.** Nothing here touches a
   running OutSystems app, its database or its runtime. osopener's only mutation is
-  opening and closing tabs, and it refuses to close a module with unsaved changes.
+  opening and closing tabs, and it refuses to close a module with unsaved changes. osgraph only
+  reads files.
 - **The published tree is `src/` + per-folder READMEs + the token-manager
   installer.** Test suites, scope files, `docs/` (including ADRs), UI-Automation
   dumps, screenshots and `.probe/` scripts are **git-ignored on purpose**: they
@@ -64,13 +56,7 @@ on {ubuntu-latest, windows-latest} and `osopener` on windows-latest, at Node 20.
 It does not run tests yet — see issue **#2**. Any storage or native dependency you
 add must install cleanly on **both** the ubuntu and windows legs.
 
-**Known pre-existing failure.** `osgraph/tests/rebuild.test.ts` →
-*"A6.2b: the 4 listings are one wave and the two module texts are another"* fails,
-asserting `['getDataModel','getStructures']` and receiving
-`['getActionNames','getDataModel']`. It is a wave-ordering assertion over an
-in-memory fake, pre-existing and undiagnosed. Baseline for `main` @ `5e665ce`:
-**553 passed, 1 failed, 2 skipped**. Any *other* failing test is caused by your
-change.
+**Baseline.** No known failing test. A change that fails any test is the change's own.
 
 **Live testing before any ticket claim.** Replay and fixture tests only exercise
 the fake client's *assumptions* about what the live Model API returns; they cannot

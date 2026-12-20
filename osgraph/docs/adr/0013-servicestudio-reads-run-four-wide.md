@@ -1,5 +1,7 @@
 ---
-status: accepted
+status: superseded
+superseded-by: ADR-0018 (graphs are built from module files; the live read route is removed)
+date-superseded: 2026-12-20
 date: 2026-10-31
 supersedes: ADR-0007 (servicestudio MCP calls are serialized) — in full
 extends: ADR-0011 (a kind-level read failure aborts the rebuild) — by fixing which failure in a wave aborts it

@@ -1,5 +1,7 @@
 ---
-status: accepted
+status: superseded
+superseded-by: ADR-0018 (graphs are built from module files; the live read route is removed)
+date-superseded: 2026-12-20
 date: 2026-11-21
 extends: ADR-0013 (servicestudio reads run four wide) — by closing the one failure it leaves open across processes
 adds: `OSGRAPH_STUDIO_LOCK`; error code `BUSY`; `src/lock/studioLock.ts` (`StudioLock`)

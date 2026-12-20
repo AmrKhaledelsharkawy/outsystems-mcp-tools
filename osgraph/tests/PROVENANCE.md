@@ -1,5 +1,10 @@
 # Which tests are published, and why
 
+> **Update 2026-12-20 (ADR-0018).** The live read route and its tests were removed (`rebuild`, `run`,
+> `doctor`, progress, Studio client, token, lock). `rebuild.fake.ts` is now a fixture-and-capture helper
+> (`captureModules`) with no fake Studio. Mentions below of rebuild, run, osopener or token tests
+> describe the earlier layout.
+
 This repository ships **two** test sets out of one directory.
 
 | Set | Where it lives | How to run it | Who can run it |
