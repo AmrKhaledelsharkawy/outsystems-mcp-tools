@@ -18,12 +18,10 @@ keyboard), because Service Studio exposes no API for opening a module.
 > **Windows only.** osopener drives Win32 UI Automation. It refuses to start on any
 > other platform.
 
-> **osopener is standalone, and [osgraph](../osgraph/) depends on it.** osopener needs
-> nothing from osgraph. But osgraph's `rebuild` can only read modules that are already
-> open, so if you use osgraph, **osopener is a hard requirement** — not an optional
-> companion. osopener does require
-> [outsystems-token-manager](../outsystems-token-manager/) for its session token
-> (see [Configuration](#configuration)).
+> **osopener is standalone.** It needs nothing from [osgraph](../osgraph/), and osgraph no
+> longer needs it (osgraph builds from `.oml` files, [ADR-0018](../osgraph/docs/adr/0018-graphs-are-built-from-module-files.md)).
+> osopener does require [outsystems-token-manager](../outsystems-token-manager/) for its session
+> token (see [Configuration](#configuration)).
 
 ---
 
