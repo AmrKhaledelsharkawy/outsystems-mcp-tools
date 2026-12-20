@@ -105,7 +105,8 @@ async function runImportOml(config: OsgraphConfig, options: Record<string, strin
   const result = await importOml({
     scope,
     inputDir: input,
-    outDir: options.out ?? join(options["graph-dir"] ?? config.graphDir, `${scope.name}-oml`),
+    outDir: options.out ?? join(options["graph-dir"] ?? config.graphDir, "_oml"),
+    liveGraphDir: options["graph-dir"] ?? config.graphDir,
     rules: loadLayerRules(),
     run: createOmlRunner(requireExecutable(options.reader)),
     dryRun,
@@ -115,18 +116,18 @@ async function runImportOml(config: OsgraphConfig, options: Record<string, strin
   if (options.json === "true") {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } else {
-    const gaps = result.modules.reduce((n, m) => n + m.gaps.length, 0);
-    const skipped = result.modules.reduce((n, m) => n + m.skipped, 0);
     const lines = [
-      `import-oml '${result.scope}' (EXPERIMENTAL, graph only; oml ${result.omlVersion})`,
+      `import-oml '${result.scope}' (EXPERIMENTAL; reader ${result.omlVersion})`,
       `  ${result.added.length} added, ${result.changed.length} changed, ${result.unchanged} unchanged, ` +
         `${result.missing.length} missing, ${result.duplicates.length} duplicated, ${result.failed.length} failed`,
       ...result.missing.map((m) => `  MISSING    ${m}`),
       ...result.duplicates.map((d) => `  DUPLICATE  ${d.module}: ${d.files.join(", ")}`),
       ...result.failed.map((f) => `  FAILED     ${f.file}: ${f.message}`),
       result.written
-        ? `  graph.json ${result.nodeCount} nodes, ${result.edgeCount} edges, ${result.violationCount} violation(s), ` +
-          `${skipped} element(s) skipped, ${gaps} gap(s) -> ${result.outDir}`
+        ? `  graph.json  ${result.nodeCount} nodes, ${result.edgeCount} edges, ${result.violationCount} violation(s)\n` +
+          `  flows.json  ${result.flowActionCount} actions, ${result.flowNodeCount} flow nodes, ` +
+          `${result.unknownNodeCount} unknown, ${result.parseErrorCount} parse error(s)\n` +
+          `  query with: --graph-dir ${result.outDir} --scope ${result.scope}`
         : dryRun
           ? "  dry run: nothing written"
           : "  nothing written (use --allow-partial to accept missing modules)"

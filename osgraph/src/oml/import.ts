@@ -1,31 +1,32 @@
 /**
- * `osgraph import-oml`: builds a scope's graph.json from local .oml files through a user-supplied
- * `oml` executable. Read commands only (`version`, `inspect`, `describe`), argument arrays, no shell.
- * Writes to its own directory: the live snapshot and raw/ captures are never touched.
+ * `osgraph import-oml`: builds a scope's graph.json and flows.json from local .oml files through a
+ * user-supplied model-reader executable. Read commands only (`version`, `inspect --header`, `query`),
+ * argument arrays, no shell. Writes under its own graph directory: live captures are never touched.
  */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { buildSnapshot, writeFileAtomic, writeSnapshot } from "../graph/index.js";
-import { assignLayer } from "../layers/assign.js";
+import { resolveScopeSnapshotPath, writeFileAtomic } from "../graph/index.js";
 import type { LayerRules } from "../layers/rules.js";
-import { listViolations } from "../layers/violations.js";
+import { rawManifestPath } from "../rebuild/raw.js";
+import { reextractScope } from "../reextract.js";
 import { OsgraphToolError } from "../servicestudio/types.js";
 import {
-  describable,
-  mapModule,
-  type MappedModule,
-  type OmlDescription,
-  type OmlInventory,
-  type OmlReference
-} from "./map.js";
+  ADAPTER_SCHEMA_VERSION,
+  FLOW_SECTIONS,
+  MODULE_QUERY,
+  PLAIN_SECTIONS,
+  flowNamesQuery,
+  flowNodeQuery,
+  oneFlowQuery,
+  writeCapture,
+  type ModuleModel,
+  type SkippedRead
+} from "./capture.js";
 
-/** Bump when `map.ts` changes what it produces: it invalidates the per-module cache. */
-export const ADAPTER_SCHEMA_VERSION = 4;
-const DESCRIBE_CHUNK = 20;
-const OML_TIMEOUT_MS = 120_000;
-const OML_MAX_BYTES = 128 * 1024 * 1024;
+const OML_TIMEOUT_MS = 300_000;
+const OML_MAX_BYTES = 400 * 1024 * 1024;
 
 export type OmlRunner = (args: string[]) => Promise<unknown>;
 
@@ -57,7 +58,9 @@ export function createOmlRunner(executable: string): OmlRunner {
 export interface ImportOptions {
   scope: { name: string; modules: string[] };
   inputDir: string;
+  /** Graph directory to write into (`<outDir>/<scope>/`); must not be the live one. */
   outDir: string;
+  liveGraphDir?: string;
   rules: LayerRules;
   run: OmlRunner;
   dryRun?: boolean;
@@ -74,10 +77,6 @@ export interface ImportedModule {
   sha256: string;
   key: string | null;
   contentHash: string | null;
-  nodes: number;
-  edges: number;
-  skipped: number;
-  gaps: string[];
   cached: boolean;
 }
 
@@ -97,7 +96,21 @@ export interface ImportResult {
   nodeCount: number;
   edgeCount: number;
   violationCount: number;
+  flowActionCount: number;
+  flowNodeCount: number;
+  unknownNodeCount: number;
+  parseErrorCount: number;
 }
+
+const NO_COUNTS = {
+  nodeCount: 0,
+  edgeCount: 0,
+  violationCount: 0,
+  flowActionCount: 0,
+  flowNodeCount: 0,
+  unknownNodeCount: 0,
+  parseErrorCount: 0
+};
 
 function omlFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true, recursive: true })
@@ -120,32 +133,72 @@ async function mapLimit<T, R>(items: T[], limit: number, work: (item: T) => Prom
   return results;
 }
 
-async function extractFile(run: OmlRunner, file: string, module: string): Promise<MappedModule> {
-  const inventory = (await run(["inspect", file, "--own"])) as OmlInventory;
-  const references = ((await run(["inspect", file, "--only", "references"])) as { references?: OmlReference[] })
-    .references;
-  const paths = describable(inventory)
-    .map((e) => e.path)
-    .filter((p) => p !== "");
-  const descriptions = new Map<string, OmlDescription>();
-  for (let i = 0; i < paths.length; i += DESCRIBE_CHUNK) {
-    const chunk = paths.slice(i, i + DESCRIBE_CHUNK);
-    const out = await run(["describe", file, ...chunk, "--depth", "0"]);
-    const list = (Array.isArray(out) ? out : [out]) as OmlDescription[];
-    // one answer per path, in order; anything else means the chunk failed as a whole
-    if (list.length === chunk.length) {
-      chunk.forEach((path, n) => descriptions.set(path, list[n]));
-      continue;
-    }
-    for (const path of chunk) descriptions.set(path, (await run(["describe", file, path, "--depth", "0"])) as OmlDescription);
+async function ask(run: OmlRunner, file: string, query: string): Promise<ModuleModel> {
+  const answer = (await run(["query", file, query, "--max-chars", "300000000", "--limit", "1000000"])) as {
+    data?: { Root?: ModuleModel };
+    error?: string;
+    cut?: unknown[];
+  };
+  const model = answer.data?.Root;
+  // a shortened answer would read as elements that do not exist
+  if (model === undefined || (answer.cut?.length ?? 0) > 0) {
+    throw new OsgraphToolError("READER_FAILED", `query: ${answer.error ?? "incomplete answer"}`, {});
   }
-  return mapModule({ module, inventory, references: references ?? [], descriptions });
+  return model;
+}
+
+/**
+ * One query per module. One element the reader cannot render fails the whole answer, so then the sections
+ * are read one at a time, then UI flow by UI flow, then node by node inside a failing flow: only the
+ * bad element is skipped, and it is named. A section other than screens and blocks that fails still fails the module.
+ */
+async function readModel(run: OmlRunner, file: string): Promise<{ model: ModuleModel; skipped: SkippedRead[] }> {
+  try {
+    return { model: await ask(run, file, MODULE_QUERY), skipped: [] };
+  } catch (err) {
+    if (!(err instanceof OsgraphToolError)) throw err;
+  }
+  const model: ModuleModel = {};
+  const skipped: SkippedRead[] = [];
+  for (const [section, query] of PLAIN_SECTIONS) {
+    Object.assign(model, { [section]: (await ask(run, file, `Root { ${query} }`))[section] });
+  }
+  for (const { section, screen, block } of FLOW_SECTIONS) {
+    const flows = (await ask(run, file, flowNamesQuery(section, screen, block)))[section] ?? [];
+    for (const flow of flows) {
+      try {
+        flow.Nodes = (await ask(run, file, oneFlowQuery(section, screen, block, flow.Name)))[section]?.[0]?.Nodes ?? [];
+        continue;
+      } catch (err) {
+        if (!(err instanceof OsgraphToolError)) throw err;
+      }
+      const nodes = [];
+      for (const node of flow.Nodes ?? []) {
+        const kind = node.__typename === screen ? "Screen" : node.__typename === block ? "Block" : undefined;
+        if (kind === undefined || node.Name === undefined) continue;
+        try {
+          const type = kind === "Screen" ? screen : block;
+          const one = (await ask(run, file, flowNodeQuery(section, type, flow.Name, node.Name)))[section];
+          nodes.push(...(one?.[0]?.Nodes ?? []).filter((n) => n.__typename === type));
+        } catch (err) {
+          if (!(err instanceof OsgraphToolError)) throw err;
+          skipped.push({ kind, name: node.Name, reason: "TOOL_ERROR" });
+        }
+      }
+      flow.Nodes = nodes;
+    }
+    model[section] = flows;
+  }
+  return { model, skipped };
 }
 
 export async function importOml(options: ImportOptions): Promise<ImportResult> {
   const { scope, outDir, rules, run } = options;
   const log = options.onProgress ?? ((): void => undefined);
   const inputDir = resolve(options.inputDir);
+  if (options.liveGraphDir !== undefined && resolve(options.liveGraphDir) === resolve(outDir)) {
+    throw new OsgraphToolError("CONFIG_INVALID", "--out must not be the live graph directory", {});
+  }
   if (!existsSync(inputDir)) throw new OsgraphToolError("OML_INPUT_MISSING", `no such folder: ${inputDir}`, {});
 
   const omlVersion = String(((await run(["version"])) as { oml?: string }).oml ?? "unknown");
@@ -153,13 +206,17 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
   const failed: ImportResult["failed"] = [];
 
   // identity comes from the header; a file name only narrows which headers are worth reading
-  const found = new Map<string, Array<{ file: string; key: string | null; contentHash: string | null }>>();
+  const found = new Map<
+    string,
+    Array<{ file: string; key: string | null; contentHash: string | null; moduleType: string }>
+  >();
   const candidates = omlFiles(inputDir);
   await mapLimit(candidates, options.parallel ?? 4, async (file) => {
     try {
       // one file answers with an object, several with an array
       const header = [await run(["inspect", "--header", file])].flat() as Array<{
-        info?: { Name?: string; Key?: string; ContentHash?: string };
+        info?: { Name?: string; Key?: string; ContentHash?: string; ESpaceType?: string };
+        ui?: string;
       }>;
       const info = header[0]?.info;
       if (info?.Name === undefined) throw new Error("header has no module name");
@@ -167,7 +224,12 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
       if (module === undefined) return;
       found.set(module, [
         ...(found.get(module) ?? []),
-        { file, key: info.Key ?? null, contentHash: info.ContentHash ?? null }
+        {
+          file,
+          key: info.Key ?? null,
+          contentHash: info.ContentHash ?? null,
+          moduleType: header[0]?.ui ?? info.ESpaceType ?? "Unknown"
+        }
       ]);
     } catch (err) {
       failed.push({ file: basename(file), message: err instanceof Error ? err.message : String(err) });
@@ -180,10 +242,16 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
   const missing = scope.modules.filter((m) => (found.get(m)?.length ?? 0) !== 1);
   const usable = scope.modules.filter((m) => found.get(m)?.length === 1);
 
-  const previousPath = join(outDir, "import.json");
-  const previous = existsSync(previousPath)
-    ? (JSON.parse(readFileSync(previousPath, "utf8")) as { modules: ImportedModule[] }).modules
-    : [];
+  const previousPath = join(outDir, scope.name, "import.json");
+  const record = existsSync(previousPath)
+    ? (JSON.parse(readFileSync(previousPath, "utf8")) as {
+        modules: ImportedModule[];
+        omlVersion?: string;
+        adapterSchema?: number;
+      })
+    : undefined;
+  const previous = record?.modules ?? [];
+  const reusable = record?.omlVersion === omlVersion && record.adapterSchema === ADAPTER_SCHEMA_VERSION;
   const before = new Map(previous.map((m) => [m.module, m.sha256]));
   const hashes = new Map(
     usable.map((m) => [m, createHash("sha256").update(readFileSync(found.get(m)![0].file)).digest("hex")])
@@ -202,38 +270,31 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
     unchanged: usable.length - added.length - changed.length
   };
   if (options.dryRun === true) {
-    return { ...base, written: false, modules: [], nodeCount: 0, edgeCount: 0, violationCount: 0 };
+    return { ...base, written: false, modules: [], ...NO_COUNTS };
   }
 
-  const cacheDir = join(outDir, "cache");
-  mkdirSync(cacheDir, { recursive: true });
-  const extracted: MappedModule[] = [];
+  const now = options.now ?? (() => new Date());
   const modules: ImportedModule[] = [];
   let done = 0;
   await mapLimit(usable, options.parallel ?? 4, async (module) => {
-    const { file, key, contentHash } = found.get(module)![0];
+    const { file, key, contentHash, moduleType } = found.get(module)![0];
     const sha256 = hashes.get(module)!;
-    const cacheKey = createHash("sha256").update(`${module}\n${sha256}\n${omlVersion}\n${ADAPTER_SCHEMA_VERSION}`);
-    const cachePath = join(cacheDir, `${cacheKey.digest("hex")}.json`);
     try {
-      const cached = existsSync(cachePath);
-      const result = cached
-        ? (JSON.parse(readFileSync(cachePath, "utf8")) as MappedModule)
-        : await extractFile(run, file, module);
-      if (!cached) writeFileAtomic(cachePath, JSON.stringify(result));
-      extracted.push(result);
-      modules.push({
-        module,
-        file,
-        sha256,
-        key,
-        contentHash,
-        nodes: result.nodes.length,
-        edges: result.edges.length,
-        skipped: result.skipped.length,
-        gaps: result.gaps,
-        cached
-      });
+      const cached =
+        reusable && before.get(module) === sha256 && existsSync(rawManifestPath(outDir, scope.name, module));
+      if (!cached) {
+        writeCapture({
+          graphDir: outDir,
+          scope: scope.name,
+          module,
+          moduleType,
+          moduleKey: key,
+          moduleVersion: contentHash,
+          capturedAt: now().toISOString(),
+          ...(await readModel(run, file))
+        });
+      }
+      modules.push({ module, file, sha256, key, contentHash, cached });
     } catch (err) {
       failed.push({ file: basename(file), message: err instanceof Error ? err.message : String(err) });
       missing.push(module);
@@ -242,35 +303,34 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
   });
 
   const order = new Map(scope.modules.map((m, i) => [m, i]));
-  extracted.sort((a, b) => order.get(a.module)! - order.get(b.module)!);
   modules.sort((a, b) => order.get(a.module)! - order.get(b.module)!);
 
   // missing input must not silently delete edges
-  if (extracted.length === 0 || (missing.length > 0 && options.allowPartial !== true)) {
-    return { ...base, written: false, modules, nodeCount: 0, edgeCount: 0, violationCount: 0 };
+  if (modules.length === 0 || (missing.length > 0 && options.allowPartial !== true)) {
+    return { ...base, written: false, modules, ...NO_COUNTS };
   }
-  const built = buildSnapshot({
-    scopeName: scope.name,
-    modules: extracted,
-    layerAssign: (m) => assignLayer(m, rules),
-    now: (options.now ?? (() => new Date()))()
+  const built = reextractScope({
+    scope: { name: scope.name, modules: modules.map((m) => m.module) },
+    graphDir: outDir,
+    snapshotPath: resolveScopeSnapshotPath(outDir, scope.name),
+    rules,
+    now
   });
-  writeSnapshot(join(outDir, "graph.json"), built.snapshot, built.meta);
   writeFileAtomic(
     previousPath,
-    `${JSON.stringify(
-      { source: "oml", experimental: "graph only, no flows", omlVersion, adapterSchema: ADAPTER_SCHEMA_VERSION, missing, modules },
-      null,
-      2
-    )}\n`
+    `${JSON.stringify({ source: "oml", omlVersion, adapterSchema: ADAPTER_SCHEMA_VERSION, missing, modules }, null, 2)}\n`
   );
   return {
     ...base,
     written: true,
     modules,
-    nodeCount: built.snapshot.nodes.length,
-    edgeCount: built.snapshot.links.length,
-    violationCount: listViolations(built.snapshot, rules).violations.length
+    nodeCount: built.nodeCount,
+    edgeCount: built.edgeCount,
+    violationCount: built.violationCount,
+    flowActionCount: built.flowActionCount,
+    flowNodeCount: built.flowNodeCount,
+    unknownNodeCount: built.unknownNodeCount,
+    parseErrorCount: built.parseErrorCount
   };
 }
 

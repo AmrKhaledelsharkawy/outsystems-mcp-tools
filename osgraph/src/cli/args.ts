@@ -9,9 +9,9 @@ export const USAGE = `osgraph — MCP server and offline tools
   osgraph reextract --scope <name>        rebuild graph.json + flows.json from <graphDir>/<scope>/raw/
                                           with NO Service Studio and no session token
   osgraph import-oml --scope <name> --input <folder> --reader <abs exe> [--dry-run]
-                                          EXPERIMENTAL, graph only: build graph.json from local .oml files.
-                                          No Service Studio session, no token. Writes <graphDir>/<name>-oml/;
-                                          the live snapshot is never touched
+                                          EXPERIMENTAL: build graph.json + flows.json from local .oml files.
+                                          No Service Studio session, no token. Writes <graphDir>/_oml/<name>/;
+                                          live captures are never touched
   osgraph status --scope <name>           report how fresh and complete the local snapshot is
                                           (offline, read-only; no Service Studio, no token)
   osgraph audit --scope <name>            sample edges and absent pairs, check them against the raw texts,
@@ -46,7 +46,7 @@ import-oml options:
   --scope <name>     required; only this scope's modules are read from --input
   --input <folder>   required; searched recursively for .oml files
   --reader <path>    required; absolute path of the model-reader executable (not bundled)
-  --out <dir>        output folder (default <graphDir>/<scope>-oml)
+  --out <dir>        graph directory to write (default <graphDir>/_oml); query it with --graph-dir
   --dry-run          report additions, changes, missing and duplicate modules; write nothing
   --allow-partial    write the graph although some scope modules have no file
   --json             print the full result as JSON
