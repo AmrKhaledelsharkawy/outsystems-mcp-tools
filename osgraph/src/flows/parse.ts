@@ -465,6 +465,15 @@ export function parseElementFlows(text: string, ctx: FlowParseContext): ParsedEl
       }
       if (!/^[A-Za-z_]\w*\.GetESpace\(\)$/.test(rhs)) pendingSignature = undefined;
 
+      // A Traditional screen or block's data preparation is a flow of its own, declared by reading a
+      // member of the element (`var preparation = role_Users.Preparation;`), not by a `Create…Action`
+      // call. Without this its `CreateNode`s have no declared owner and fail to parse.
+      const preparation = /^([A-Za-z_]\w*)\.Preparation$/.exec(rhs);
+      if (preparation && syms.get(preparation[1])?.t === "self") {
+        startAction("Preparation", ctx.kind === "Block" ? "BlockAction" : "ScreenAction", target);
+        continue;
+      }
+
       const create = CREATE_RE.exec(rhs);
       if (create) {
         const [, receiver, branch, method, generic, rest] = create;
