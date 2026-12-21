@@ -5,8 +5,8 @@
  */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { resolveScopeSnapshotPath, writeFileAtomic } from "../graph/index.js";
 import type { LayerRules } from "../layers/rules.js";
 import { rawManifestPath } from "../rebuild/raw.js";
@@ -251,13 +251,27 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
       })
     : undefined;
   const previous = record?.modules ?? [];
-  const reusable = record?.omlVersion === omlVersion && record.adapterSchema === ADAPTER_SCHEMA_VERSION;
   const before = new Map(previous.map((m) => [m.module, m.sha256]));
   const hashes = new Map(
     usable.map((m) => [m, createHash("sha256").update(readFileSync(found.get(m)![0].file)).digest("hex")])
   );
-  const added = usable.filter((m) => !before.has(m));
-  const changed = usable.filter((m) => before.has(m) && before.get(m) !== hashes.get(m));
+  // A module is current when its own saved capture was taken from this exact file by this reader and
+  // layout. The record in import.json is written only when a whole run succeeds, so it cannot be the
+  // test: a run that dies on one module would otherwise throw away every module it had finished.
+  const sourcePath = (m: string): string => join(dirname(rawManifestPath(outDir, scope.name, m)), "source.json");
+  const isCurrent = (m: string): boolean => {
+    if (!existsSync(rawManifestPath(outDir, scope.name, m)) || !existsSync(sourcePath(m))) return false;
+    try {
+      const s = JSON.parse(readFileSync(sourcePath(m), "utf8")) as { sha256?: string; omlVersion?: string; adapterSchema?: number };
+      return s.sha256 === hashes.get(m) && s.omlVersion === omlVersion && s.adapterSchema === ADAPTER_SCHEMA_VERSION;
+    } catch {
+      return false;
+    }
+  };
+  const current = new Set(usable.filter(isCurrent));
+  const stale = usable.filter((m) => !current.has(m));
+  const added = stale.filter((m) => !before.has(m));
+  const changed = stale.filter((m) => before.has(m));
   const base = {
     scope: scope.name,
     outDir,
@@ -267,7 +281,7 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
     failed,
     added,
     changed,
-    unchanged: usable.length - added.length - changed.length
+    unchanged: current.size
   };
   if (options.dryRun === true) {
     return { ...base, written: false, modules: [], ...NO_COUNTS };
@@ -280,8 +294,7 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
     const { file, key, contentHash, moduleType } = found.get(module)![0];
     const sha256 = hashes.get(module)!;
     try {
-      const cached =
-        reusable && before.get(module) === sha256 && existsSync(rawManifestPath(outDir, scope.name, module));
+      const cached = current.has(module);
       if (!cached) {
         writeCapture({
           graphDir: outDir,
@@ -293,6 +306,11 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
           capturedAt: now().toISOString(),
           ...(await readModel(run, file))
         });
+        writeFileSync(
+          sourcePath(module),
+          `${JSON.stringify({ sha256, omlVersion, adapterSchema: ADAPTER_SCHEMA_VERSION })}\n`,
+          "utf8"
+        );
       }
       modules.push({ module, file, sha256, key, contentHash, cached });
     } catch (err) {

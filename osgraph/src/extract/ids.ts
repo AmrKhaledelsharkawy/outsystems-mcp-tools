@@ -75,6 +75,8 @@ function isElementKind(value: string): value is ElementKind {
     value === "Screen" ||
     value === "Block" ||
     value === "Role" ||
+    value === "SiteProperty" ||
+    value === "ClientVariable" ||
     value === "RestMethod" ||
     value === "ConsumedRestMethod"
   );

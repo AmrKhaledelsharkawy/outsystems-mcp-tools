@@ -87,6 +87,8 @@ export function relationForTargetKind(kind: ElementKind): Relation {
     case "Entity":
     case "Structure":
     case "Screen":
+    case "SiteProperty":
+    case "ClientVariable":
       return "references";
     case "ServerAction":
     case "ClientAction":

@@ -68,7 +68,7 @@ export const IDENTITY_UNKNOWN_OLD_SCHEMA = "OLD_SCHEMA";
 export const IDENTITY_UNKNOWN_NOT_LISTED = "NOT_IN_LISTING";
 
 /** The two whole-module texts, keyed by the `module/` file they are written to. */
-export type RawModuleTextKind = "dataModel" | "structures";
+export type RawModuleTextKind = "dataModel" | "structures" | "settings";
 
 /** Element kinds that get one file each. Mirrors the rebuild's four element phases. */
 export type RawElementKind = "Screen" | "Block" | "ClientAction" | "ServerAction" | "RestMethod" | "ConsumedRestMethod";
@@ -165,6 +165,7 @@ export function rawRelativeFile(
   name: string,
   uiFlow: string | undefined
 ): string {
+  if (kind === "settings") return "module/settings.json";
   if (kind === "dataModel" || kind === "structures") return `module/${kind}.txt`;
   if (kind === "RestMethod" || kind === "ConsumedRestMethod") {
     // #90: the REST API is the grouping folder: RestAPI/<Api>/<Method>.txt. `name` is `<Api>/<Method>`.

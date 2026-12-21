@@ -13,6 +13,10 @@ export type ElementKind =
   | "Screen"
   | "Block"
   | "Role"
+  /** A site property of a module (`Site.<Name>` in expressions). Id: `<Module>/SiteProperty/<Name>`. */
+  | "SiteProperty"
+  /** A client variable of a module (`Client.<Name>` in expressions). Id: `<Module>/ClientVariable/<Name>`. */
+  | "ClientVariable"
   /** #90: a method of an exposed REST API (`_API` modules). Id: `<Module>/RestMethod/<Api>/<Method>`. */
   | "RestMethod"
   /** #90: a method of a consumed REST API (`_IS` modules). Id: `<Module>/ConsumedRestMethod/<Api>/<Method>`. */

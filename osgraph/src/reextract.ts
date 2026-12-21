@@ -14,6 +14,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { extractModule, type ExtractedModule } from "./extract/index.js";
+import { addSettings, parseSettings, type SettingsFile, type TextOwner } from "./extract/settings.js";
 import { buildScopeFlows, writeFlows, type FlowsArtifact } from "./flows/index.js";
 import { buildSnapshot, writeSnapshot } from "./graph/index.js";
 import { assignLayer } from "./layers/assign.js";
@@ -133,6 +134,8 @@ export function reextractScope(options: ReextractOptions): ReextractResult {
 
   const extracted: ExtractedModule[] = [];
   const captures = new Map<string, RawModuleCapture>();
+  const settings = new Map<string, SettingsFile>();
+  const owners = new Map<string, TextOwner[]>();
   const missing: FlowsArtifact["missingCaptures"] = [];
 
   const seen = new Set<string>();
@@ -160,6 +163,14 @@ export function reextractScope(options: ReextractOptions): ReextractResult {
     });
     // The skips the live run recorded for failed element reads are part of the data, not of the
     // run: without them the offline snapshot would claim elements that were never read.
+    const owned: TextOwner[] = [];
+    for (const entry of capture.texts) {
+      if (entry.kind === "Settings") settings.set(capture.manifest.module, parseSettings(entry.text));
+      else if (["Screen", "Block", "ClientAction", "ServerAction", "RestMethod", "ConsumedRestMethod"].includes(entry.kind)) {
+        owned.push({ kind: entry.kind as TextOwner["kind"], name: entry.name ?? "", ...(entry.uiFlow === undefined ? {} : { uiFlow: entry.uiFlow }), text: entry.text });
+      }
+    }
+    owners.set(capture.manifest.module, owned);
     for (const s of capture.manifest.skipped) result.skipped.push({ kind: s.kind, name: s.name, reason: "TOOL_ERROR" });
     extracted.push(result);
     log(
@@ -178,6 +189,7 @@ export function reextractScope(options: ReextractOptions): ReextractResult {
     );
   }
 
+  addSettings(extracted, settings, owners);
   const built = buildSnapshot({
     scopeName: scope.name,
     modules: extracted,

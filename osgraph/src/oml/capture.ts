@@ -7,12 +7,15 @@ import { RawModuleWriter, type RawElementKind } from "../rebuild/raw.js";
 import { restMethodName, restModeOf, splitIntegrations } from "../rest/split.js";
 
 /** Bump when the query or the capture layout changes: it invalidates earlier captures. */
-export const ADAPTER_SCHEMA_VERSION = 5;
+export const ADAPTER_SCHEMA_VERSION = 6;
 
 const CODE = "ModelAPICode(scope: Subtree)";
 const NAMED = `{ Name ${CODE} }`;
 const flowNodes = (screen: string, block: string): string =>
   `{ Name Nodes { __typename ... on ${screen} ${NAMED} ... on ${block} ${NAMED} } }`;
+
+const SITE_PROPERTIES = "SiteProperties { Name DefaultValue IsSecret Description }";
+const CLIENT_VARIABLES = "ClientVariables { Name Description }";
 
 /** The sections of the whole-module query, for reading one at a time when the whole fails. */
 export const PLAIN_SECTIONS: ReadonlyArray<[keyof ModuleModel, string]> = [
@@ -22,7 +25,9 @@ export const PLAIN_SECTIONS: ReadonlyArray<[keyof ModuleModel, string]> = [
   ["ServiceActions", `ServiceActions ${NAMED}`],
   ["ClientActions", `ClientActions ${NAMED}`],
   ["Integrations", `Integrations { __typename ... on RestClient ${NAMED} ... on RestService ${NAMED} }`],
-  ["References", `References { Name ${CODE} }`]
+  ["References", `References { Name ${CODE} }`],
+  ["SiteProperties", SITE_PROPERTIES],
+  ["ClientVariables", CLIENT_VARIABLES]
 ];
 
 export const FLOW_SECTIONS = [
@@ -46,7 +51,7 @@ export const MODULE_QUERY =
   `ClientActions ${NAMED} MobileFlows ${flowNodes("MobileScreen", "MobileBlock")} ` +
   `WebFlows ${flowNodes("WebScreen", "WebBlock")} ` +
   `Integrations { __typename ... on RestClient ${NAMED} ... on RestService ${NAMED} } ` +
-  `References { Name ${CODE} } }`;
+  `References { Name ${CODE} } ${SITE_PROPERTIES} ${CLIENT_VARIABLES} }`;
 
 interface Coded {
   Name?: string;
@@ -68,6 +73,15 @@ export interface ModuleModel {
   WebFlows?: Flow[];
   Integrations?: Coded[];
   References?: Coded[];
+  SiteProperties?: SettingRow[];
+  ClientVariables?: SettingRow[];
+}
+
+interface SettingRow {
+  Name?: string;
+  DefaultValue?: string | null;
+  IsSecret?: boolean;
+  Description?: string | null;
 }
 
 /**
@@ -126,6 +140,18 @@ export function writeCapture(options: {
       call: "model query",
       text: whole(model.Structures, /StructureSignature$/)
     });
+    // A secret default is never written down; the property itself still is.
+    const settings = {
+      siteProperties: (model.SiteProperties ?? []).flatMap((p) =>
+        p.Name === undefined
+          ? []
+          : [{ name: p.Name, secret: p.IsSecret === true, default: p.IsSecret === true ? null : (p.DefaultValue ?? null), description: p.Description ?? null }]
+      ),
+      clientVariables: (model.ClientVariables ?? []).flatMap((v) =>
+        v.Name === undefined ? [] : [{ name: v.Name, description: v.Description ?? null }]
+      )
+    };
+    writer.add({ kind: "settings", manifestKind: "Settings", call: "model query", text: JSON.stringify(settings) });
     const element = (kind: RawElementKind, e: Coded, uiFlow?: string, name = e.Name): void => {
       if (name === undefined || e.ModelAPICode === undefined) return;
       writer.add({
