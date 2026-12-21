@@ -12,6 +12,7 @@ osgraph/scopes/
 osopener/tests/*
 !osopener/tests/openModule.source.test.ts
 !osopener/tests/closeModule.modified.test.ts
+!osopener/tests/servicestudio.current-api.test.ts
 osopener/docs/
 osopener/screenshots/
 osopener/tracks/

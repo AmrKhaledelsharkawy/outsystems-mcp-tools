@@ -33,6 +33,13 @@ keyboard), because Service Studio exposes no API for opening a module.
 | `openModule` | `name`, `focusPolicy?`, `source?`, `cancelSavePrompt?` | Opens a module by exact name; returns once `listApps` confirms it. Optional Cancel-only save-dialog recovery (off by default) |
 | `closeModule` | `name` | Closes a module's tab |
 | `focusStudio` | — | Brings Service Studio to the front. Opens nothing |
+| `locateStudioText` | `queries[]`, `surface?` (`main` or `dialog`) | Captures a Studio window locally and returns OCR matches with confidence and pixel coordinates; fails on missing or ambiguous text |
+| `copyStudioElement` | `sourceModule`, `targetModule`, `kind`, `name`, `sourceFlow?`, `targetFlow?` | Copies a whole UI flow or one web block through Studio and checks that it appeared in the target module |
+| `setBlockDependency` | `targetModule`, `producerModule`, `blockName`, `present` | Ticks or unticks one public web block in Manage Dependencies, applies the change, and checks the target module |
+
+`locateStudioText` keeps screenshots on this PC and deletes its temporary capture after OCR. It needs Python 3 and `rapidocr_onnxruntime` (`python -m pip install rapidocr_onnxruntime`). Set `OSOPENER_PYTHON` if `python` is not on PATH. This is a read-only building block for dependency and copy/paste automation; it does not click or edit elements.
+
+The two edit tools use the same local OCR and require the Service Studio MCP token that osopener already uses. They find the Studio window containing each named module, briefly take focus for Ctrl+C, Ctrl+V or Ctrl+Q, restore the pointer and prior foreground, and verify the outcome with MCP reads. They leave changes **unpublished**. `copyStudioElement` accepts `kind: "flow"` with a flow `name`, or `kind: "block"` with both `sourceFlow` and `targetFlow`. `setBlockDependency` handles **web blocks only**; actions, structures and other dependency kinds are not supported. If text is hidden or ambiguous, the tools stop before editing. The UI path was tested on Service Studio 11.55.98.65437 with scratch modules.
 
 `name` is an **exact, case-sensitive** match on the `name` field that `listApps`
 returns — *not* the application name shown in brackets on the tab.
@@ -228,3 +235,14 @@ change to selectors or timings as needing a check against a real Service Studio.
 ## License
 
 MIT — see the [LICENSE](../LICENSE) at the repository root.
+
+## Studio UI lock (2026-11-26)
+
+Every Claude session runs its own osopener process, but they all drive the one Service Studio UI. All tools except
+`listOpenModules` now run under a machine-wide lock file (`src/lock.ts`):
+
+- File: `%LOCALAPPDATA%\osopener\studio-ui.lock` (override `OSOPENER_LOCK_FILE`), JSON `{pid, nonce, tool, target, cwd, since}`.
+- A second caller waits (poll 500 ms) up to `OSOPENER_LOCK_WAIT_MS` (default 5 min), then gets `STUDIO_BUSY` with the holder.
+- Stale locks are taken over: holder pid dead, or older than `OSOPENER_LOCK_STALE_MS` (default 15 min).
+- Released in `finally`, only by its owner (nonce match).
+- Running osopener processes keep the old code until restarted (kill the `node …osopener/dist/cli.js` processes; clients reconnect).

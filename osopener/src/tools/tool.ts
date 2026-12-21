@@ -31,7 +31,7 @@ export function toCallToolResult(response: { error?: OsopenerError }): CallToolR
 
 /** Converts any thrown value carrying `{ code, message, details? }` into an OsopenerError. */
 export function toOsopenerError(err: unknown, fallbackMessage = "unexpected failure"): OsopenerError {
-  if (err && typeof err === "object" && "code" in err && "message" in err) {
+  if (err && typeof err === "object" && "code" in err && "message" in err && typeof err.code === "string") {
     const e = err as { code: string; message: string; details?: unknown };
     return {
       code: e.code as OsopenerError["code"],

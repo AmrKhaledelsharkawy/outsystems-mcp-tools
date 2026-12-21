@@ -63,6 +63,8 @@ param(
   [switch]$TakeFocus,
   [string]$Then,
   [int]$ThenDelayMs = 700
+  ,[int]$X = -1
+  ,[int]$Y = -1
 )
 
 $ErrorActionPreference = "Stop"
@@ -92,6 +94,9 @@ Add-Type -Namespace OsOpener -Name Native -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
 [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
+[DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
 public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
 public struct POINT { public int X; public int Y; }
@@ -374,9 +379,9 @@ function Assert-ClickAllowed($el, $d) {
   if ($d.controlType -eq 'Button' -and (Test-TabItemDescendant $el)) { Fail "FORBIDDEN_CONTROL" "Refusing to click a Button inside a TabItem (tab close)." @{ element = $d } }
 }
 
-# Audit item 7: send-keys allow-list. Only ^o, {ENTER}, {ESC}, or a literal whose only special chars are brace-escaped.
+# Audit item 7: send-keys allow-list. Ctrl+C/V are used only by the named copy tool after it selects the source/target.
 function Test-KeysAllowed([string]$k) {
-  if ($k -eq '^o' -or $k -eq '{ENTER}' -or $k -eq '{ESC}') { return $true }
+  if ($k -eq '^o' -or $k -eq '^q' -or $k -eq '^c' -or $k -eq '^v' -or $k -eq '^z' -or $k -eq '{ENTER}' -or $k -eq '{ESC}') { return $true }
   $stripped = $k -replace '\{[^{}]+\}', ''
   return ($stripped -notmatch '[%^+~(){}]')
 }
@@ -758,6 +763,48 @@ switch ($Command) {
       [void]$tabInfo.Add(@{ label = $t.label; path = $t.path; offscreen = [bool]$c.IsOffscreen; rect = (Get-Rect $t.el); hasClose = ((Get-TabCloseButton $t.el) -ne $null) })
     }
     Out-Json @{ ok = $true; count = $tabInfo.Count; tabs = $tabInfo.ToArray(); ms = $sw.ElapsedMilliseconds }
+  }
+
+  "tab-select" {
+    if (-not $Name) { Fail "BAD_ARGS" "-Name required (regex matched against the tab label)" }
+    Assert-NoUnsavedDialog
+    $h = Resolve-Hwnd
+    $root = Get-RootElement $h
+    $tabs = Find-TabItems $root $Depth
+    $match = @($tabs | Where-Object { $_.label -match $Name })
+    if ($match.Count -ne 1) { Fail "UIA_ELEMENT_NOT_FOUND" "Expected one module tab matching /$Name/, found $($match.Count)." @{ labels = @($tabs | ForEach-Object { $_.label }) } }
+    $tab = $match[0]
+    try { $tab.el.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch {}
+    $tab.el.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    Out-Json @{ ok = $true; label = $tab.label; ms = $sw.ElapsedMilliseconds }
+  }
+
+  "click-point" {
+    if ($Hwnd -eq 0 -or $X -lt 0 -or $Y -lt 0) { Fail "BAD_ARGS" "-Hwnd, -X and -Y are required" }
+    Assert-NoUnsavedDialog
+    $wr = New-Object OsOpener.Native+RECT
+    if (-not [OsOpener.Native]::GetWindowRect([IntPtr]$Hwnd, [ref]$wr)) { Fail "BAD_ARGS" "Window handle is invalid" }
+    $targetPid = 0
+    [void][OsOpener.Native]::GetWindowThreadProcessId([IntPtr]$Hwnd, [ref]$targetPid)
+    $studio = Get-StudioProcess
+    if (-not $studio -or $targetPid -ne $studio.Id) { Fail "BAD_ARGS" "Point target is not a Service Studio window" }
+    $width = $wr.Right - $wr.Left; $height = $wr.Bottom - $wr.Top
+    if ($X -ge $width -or $Y -ge $height) { Fail "BAD_ARGS" "Point is outside the window" }
+    $before = New-Object OsOpener.Native+POINT
+    [void][OsOpener.Native]::GetCursorPos([ref]$before)
+    $previousWindow = [OsOpener.Native]::GetForegroundWindow()
+    try {
+      [void](Set-Foreground ([IntPtr]$Hwnd))
+      $screenX = $wr.Left + $X; $screenY = $wr.Top + $Y
+      [void][OsOpener.Native]::SetCursorPos($screenX, $screenY)
+      Start-Sleep -Milliseconds 40
+      [OsOpener.Native]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+      [OsOpener.Native]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+    } finally {
+      [void][OsOpener.Native]::SetCursorPos($before.X, $before.Y)
+      if ($previousWindow -ne [IntPtr]::Zero -and $previousWindow -ne [IntPtr]$Hwnd) { [void](Set-Foreground $previousWindow) }
+    }
+    Out-Json @{ ok = $true; x = $X; y = $Y; hwnd = $Hwnd; ms = $sw.ElapsedMilliseconds }
   }
 
   "tab-close" {

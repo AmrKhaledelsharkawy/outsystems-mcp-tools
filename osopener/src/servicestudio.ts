@@ -1,5 +1,5 @@
 /**
- * Minimal servicestudio MCP client: one tool (`listApps`), streamable-HTTP JSON-RPC, SSE response.
+ * Minimal servicestudio MCP client: one tool (`listOpenModules`), streamable-HTTP JSON-RPC, SSE response.
  *
  * - Token is read from the configured file on every call, never cached across calls, never logged (ADR-0004).
  *   `tokenFile` may be a lookup function, so a file created after start-up (the session-guard hook writes
@@ -27,6 +27,9 @@ export class ServiceStudioError extends Error {
 export interface ServiceStudioClient {
   /** Names of modules Service Studio reports as open (`isOpen: true`). */
   listOpenModules(): Promise<string[]>;
+  /** Optional read-back methods used by UI-edit tools. */
+  getMobileFlows?(eSpaceName: string): Promise<string[]>;
+  getWebBlocks?(eSpaceName: string): Promise<Array<{ Name: string; UIFlow: string; IsReferenced: boolean }>>;
 }
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -42,7 +45,7 @@ export interface HttpClientOptions {
   /** A fixed path, nothing, or a lookup re-evaluated on every call. */
   tokenFile: string | undefined | TokenFileLookup;
   fetch?: FetchLike;
-  /** Per-call timeout; servicestudio answers listApps in well under a second. */
+  /** Per-call timeout; servicestudio answers listOpenModules in well under a second. */
   timeoutMs?: number;
 }
 
@@ -51,8 +54,8 @@ interface JsonRpcResponse {
   error?: { code: number; message: string };
 }
 
-interface ListAppsPayload {
-  apps?: Array<{ name?: string; isOpen?: boolean }>;
+interface OpenModulesPayload {
+  modules?: Array<{ name?: string; isOpen?: boolean }>;
 }
 
 /** Parses an SSE body (`data: {...}` lines) or a plain JSON body into the last JSON-RPC message. */
@@ -67,12 +70,12 @@ export function parseJsonRpcBody(body: string): JsonRpcResponse {
   return JSON.parse(last) as JsonRpcResponse;
 }
 
-/** Extracts open-module names from a `listApps` tool result text. */
-export function parseListApps(text: string): string[] {
-  const payload = JSON.parse(text) as ListAppsPayload;
+/** Extracts open-module names from a `listOpenModules` tool result text. */
+export function parseListOpenModules(text: string): string[] {
+  const payload = JSON.parse(text) as OpenModulesPayload;
   const names: string[] = [];
-  for (const app of payload.apps ?? []) {
-    if (app.isOpen === true && typeof app.name === "string") names.push(app.name);
+  for (const module of payload.modules ?? []) {
+    if (module.isOpen === true && typeof module.name === "string") names.push(module.name);
   }
   return names;
 }
@@ -137,15 +140,34 @@ export class HttpServiceStudioClient implements ServiceStudioClient {
   async listOpenModules(): Promise<string[]> {
     return this.enqueue(async () => {
       const token = await this.readToken();
-      const text = await this.callTool("listApps", {}, token);
+      const text = await this.callTool("listOpenModules", {}, token);
       try {
-        return parseListApps(text);
+        return parseListOpenModules(text);
       } catch (err) {
         throw new ServiceStudioError(
           "SERVICESTUDIO_UNREACHABLE",
-          `listApps returned an unparseable payload: ${redact(String(err), token)}`
+          `listOpenModules returned an unparseable payload: ${redact(String(err), token)}`
         );
       }
+    });
+  }
+
+  async getMobileFlows(eSpaceName: string): Promise<string[]> {
+    return this.enqueue(async () => {
+      const token = await this.readToken();
+      const text = await this.callTool("runQuery", { eSpaceName, query: "Root { MobileFlows { Name } }" }, token);
+      const response = JSON.parse(text) as { queryResponse: string };
+      const query = JSON.parse(response.queryResponse) as { data?: { Root?: { MobileFlows?: Array<{ Name: string }> } } };
+      return (query.data?.Root?.MobileFlows ?? []).map((flow) => flow.Name);
+    });
+  }
+
+  async getWebBlocks(eSpaceName: string): Promise<Array<{ Name: string; UIFlow: string; IsReferenced: boolean }>> {
+    return this.enqueue(async () => {
+      const token = await this.readToken();
+      const text = await this.callTool("getWebBlockNames", { eSpaceName }, token);
+      const response = JSON.parse(text) as { result: string };
+      return JSON.parse(response.result) as Array<{ Name: string; UIFlow: string; IsReferenced: boolean }>;
     });
   }
 

@@ -14,7 +14,9 @@ export type OsopenerErrorCode =
   | "OPEN_TIMEOUT"
   /** focusPolicy "never" and the step needs the keyboard (typing into the CEF open-module dialog). */
   | "FOREGROUND_REQUIRED"
-  | "HELPER_FAILED";
+  | "HELPER_FAILED"
+  /** Another osopener process holds the machine-wide Studio UI lock (src/lock.ts) past the wait limit. */
+  | "STUDIO_BUSY";
 
 export interface OsopenerError {
   code: OsopenerErrorCode;
