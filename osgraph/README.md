@@ -29,7 +29,7 @@ never adds or drops modules by itself, so a snapshot always covers exactly what 
 3. The extractor and the flow parser turn the captures into `graph.json` and `flows.json`. This is
    the same step as `osgraph reextract`, which rebuilds both from existing captures at any time.
 
-Nothing here opens Service Studio, reads a session token or contacts a server. Files hold published or
+`import-oml` itself opens no Service Studio, reads no session token and contacts no server. Files hold published or
 saved state only.
 
 ```
@@ -43,6 +43,14 @@ file never silently deletes edges. Unchanged files are not read again. Query the
 `--graph-dir <graphDir>/_oml`. A module the reader cannot render as a whole is read section by
 section, then flow by flow, then element by element, and only the failing element is skipped and named
 in the snapshot.
+
+---
+
+Besides actions, screens, blocks, entities and structures, the graph has **site properties** and
+**client variables**, with a `references` edge from whatever reads `Site.X` or `Client.X`. A
+Traditional screen or block's **Preparation** is a flow like any other.
+
+To keep a graph up to date on a timer, see [sync/](sync/README.md).
 
 ---
 

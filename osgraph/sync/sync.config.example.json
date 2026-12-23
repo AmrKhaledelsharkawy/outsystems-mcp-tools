@@ -1,0 +1,13 @@
+{
+  "reader": "C:/tools/reader/reader.exe",
+  "models": "models",
+  "graphDir": "../.osgraph",
+  "scopesDir": "../scopes",
+  "scope": "my-scope",
+  "skip": "",
+  "reportUnscoped": "",
+  "studioPort": 48720,
+  "mcpPort": 41820,
+  "tokenDirs": [],
+  "readerTokenCache": ""
+}
