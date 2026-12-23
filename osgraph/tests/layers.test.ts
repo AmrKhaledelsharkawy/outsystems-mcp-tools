@@ -17,12 +17,12 @@ const rules = loadLayerRules();
 /** OSG-003 allow map; #90 added API, IS and ST (and ST/IS targets) per the MOD layer map. */
 const OSG003_ALLOW = {
   UI: ["UI", "CW", "SL"],
-  CW: ["CW", "SL", "ST"],
-  SL: ["SL", "BL", "ST"],
+  CW: ["CW", "SL", "ST", "LKP"],
+  SL: ["SL", "BL", "ST", "LKP"],
   API: ["API", "BL", "ST", "LKP"],
-  BL: ["BL", "CS", "IS", "ST"],
+  BL: ["BL", "CS", "IS", "ST", "LKP"],
   IS: ["IS", "LKP", "ST"],
-  CS: ["CS"],
+  CS: ["CS", "LKP"],
   ST: ["ST", "LKP"],
   LKP: ["LKP"]
 };
@@ -37,7 +37,7 @@ describe("loadLayerRules", () => {
     expect(rules.schemaVersion).toBe(1);
     expect(rules.source).toBe("MOD Code Review Template v1.0");
     expect(rules.layers).toEqual(LAYERS);
-    expect(rules.layerSuffixPattern).toBe("_(UI|CW|SL|API|BL|IS|CS|ST|LKP)$");
+    expect(rules.layerSuffixPattern).toBe("(?<!PlatformRuntime)_(UI|CW|SL|API|BL|IS|CS|ST|LKP)$");
     expect(rules.unknownLayerTag).toBe("UNKNOWN");
     expect(rules.allow).toEqual(OSG003_ALLOW);
   });
@@ -84,6 +84,7 @@ describe("assignLayer", () => {
   it.each([
     ["MOD_DEMO_Portal_CW", "CW"],
     ["MOD_DEMO_CommonLookups_LKP", "LKP"],
+    ["PlatformRuntime_API", "UNKNOWN"],
     ["MOD_DEMO_FileStore_CS", "CS"],
     ["MOD_DEMO_Portal_BL", "BL"],
     ["MOD_DEMO_Integration_SL", "SL"],
@@ -126,8 +127,8 @@ describe("isAllowed", () => {
     ["BL", "CW", false],
     ["BL", "SL", false],
     ["BL", "UI", false],
-    ["BL", "LKP", false],
-    ["CS", "LKP", false],
+    ["BL", "LKP", true],
+    ["CS", "LKP", true],
     ["CS", "BL", false],
     ["LKP", "CS", false],
     ["LKP", "UI", false]

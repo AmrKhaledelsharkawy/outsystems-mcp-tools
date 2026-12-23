@@ -79,12 +79,12 @@ listed is forbidden:
 | Layer | May reference |
 |---|---|
 | `UI` | `UI`, `CW`, `SL` |
-| `CW` | `CW`, `SL`, `ST` |
-| `SL` | `SL`, `BL`, `ST` |
+| `CW` | `CW`, `SL`, `ST`, `LKP` |
+| `SL` | `SL`, `BL`, `ST`, `LKP` |
 | `API` | `API`, `BL`, `ST`, `LKP` (an `API` -> `CS` edge is a violation) |
-| `BL` | `BL`, `CS`, `IS`, `ST` |
+| `BL` | `BL`, `CS`, `IS`, `ST`, `LKP` |
 | `IS` | `IS`, `LKP`, `ST` |
-| `CS` | `CS` |
+| `CS` | `CS`, `LKP` |
 | `ST` | `ST`, `LKP` |
 | `LKP` | `LKP` |
 
