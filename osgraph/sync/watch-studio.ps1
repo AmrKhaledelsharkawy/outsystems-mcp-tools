@@ -1,4 +1,5 @@
 # Warns when Service Studio is running without the reader's add-on (its local port), so graph sync is paused.
+# The warning appears ONLY when Service Studio is open AND wrongly started. Studio closed means no warning.
 # -Test shows the window now; -Render <png> saves a picture of it without showing it.
 param([switch]$Test, [string]$Render, [int]$Port = 48720)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -27,6 +28,15 @@ function New-Button($text, $x, $w, $back, $fore) {
     }
     $b.FlatAppearance.BorderSize = 0
     $b
+}
+
+# Studio is "open" only when a process has a window; a leftover background process does not count.
+# A problem is an open Studio, older than the start-up grace period, without the add-on's port.
+function Test-StudioProblem {
+    $open = @(Get-Process ServiceStudio -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })
+    if ($open.Count -eq 0) { return $false }
+    if (((Get-Date) - ($open | Sort-Object StartTime | Select-Object -First 1).StartTime).TotalSeconds -le 120) { return $false }
+    -not (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
 }
 
 # Returns the minutes to wait before warning again (0 = not until Studio is restarted).
@@ -65,7 +75,11 @@ function Show-Warning {
 
     # Stay above every other window, including other topmost ones opened later.
     $pin = New-Object System.Windows.Forms.Timer -Property @{ Interval = 500 }
-    $pin.Add_Tick({ [void][Osg.Win32]::SetWindowPos($form.Handle, [IntPtr](-1), 0, 0, 0, 0, 0x53) })
+    $pin.Add_Tick({
+            # Take the warning away as soon as Studio is closed or reopened the right way.
+            if (-not $Test -and -not (Test-StudioProblem)) { $form.Close(); return }
+            [void][Osg.Win32]::SetWindowPos($form.Handle, [IntPtr](-1), 0, 0, 0, 0, 0x53)
+        })
     $form.Add_Shown({
             [void][Osg.Win32]::SetForegroundWindow($form.Handle)
             $form.Activate()
@@ -83,13 +97,10 @@ if ($Test -or $Render) { [void](Show-Warning); return }
 
 $quietUntil = $null # MaxValue: dismissed for this Studio run
 while ($true) {
-    $studio = @(Get-Process ServiceStudio -ErrorAction SilentlyContinue)
-    if ($studio.Count -eq 0) {
-        $quietUntil = $null
+    if (-not @(Get-Process ServiceStudio -ErrorAction SilentlyContinue)) {
+        $quietUntil = $null # Studio is closed: nothing to warn about, and forget any earlier dismissal
     }
-    elseif ((-not $quietUntil -or (Get-Date) -ge $quietUntil) -and
-        ((Get-Date) - ($studio | Sort-Object StartTime | Select-Object -First 1).StartTime).TotalSeconds -gt 120 -and
-        -not (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)) {
+    elseif ((-not $quietUntil -or (Get-Date) -ge $quietUntil) -and (Test-StudioProblem)) {
         $minutes = Show-Warning
         $quietUntil = if ($minutes) { (Get-Date).AddMinutes($minutes) } else { [datetime]::MaxValue }
     }
