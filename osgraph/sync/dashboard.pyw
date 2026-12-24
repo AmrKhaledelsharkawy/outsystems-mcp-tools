@@ -1,6 +1,9 @@
 """Graph sync dashboard: a window that shows the scheduled sync's runs, modules, log and schedule.
 
-    pythonw dashboard.pyw --config <sync.config.json>
+    pythonw dashboard.pyw --config <sync.config.json> [--tray]
+
+Closing the window leaves a coloured icon in the notification area (tray.py); Quit is in its menu.
+--tray starts with the icon only.
 
 Read-only, except "Run now", which starts the existing scheduled task. All logic is in dashboard_data.py.
 """
@@ -21,6 +24,7 @@ from datetime import datetime, timezone
 from tkinter import messagebox, ttk
 
 import dashboard_data as data
+import tray
 
 COLOURS = {"amber": "#B45309", "green": "#15803D", "red": "#B91C1C", "blue": "#1D4ED8", "grey": "#6B7280"}
 RESULTS = {  # result -> (label, colour, filter name)
@@ -31,21 +35,17 @@ RESULTS = {  # result -> (label, colour, filter name)
 FILTERS = [name for _, _, name in RESULTS.values()]
 TASK_RESULTS = {0: "0 (ok)", 1: "1 (the run failed)", 0x41301: "running", 0x41303: "has not run yet"}
 LOG_LINES, LINE_LENGTH = 1000, 400
+# The tray shows three colours and grey: anything that keeps the graph from updating is red.
+TRAY_COLOURS = {"green": "green", "blue": "blue", "red": "red", "amber": "red", "grey": "grey"}
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-ENUM_PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 kernel32.CreateMutexW.restype = wintypes.HANDLE
 kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
-user32.EnumWindows.argtypes = [ENUM_PROC, wintypes.LPARAM]
-user32.GetPropW.restype = wintypes.HANDLE
-user32.GetPropW.argtypes = [wintypes.HWND, wintypes.LPCWSTR]
-user32.SetPropW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.HANDLE]
 user32.MonitorFromRect.restype = wintypes.HANDLE
 user32.MonitorFromRect.argtypes = [ctypes.POINTER(wintypes.RECT), wintypes.DWORD]
-for name in ("IsIconic", "SetForegroundWindow"):
+for name in ("SetForegroundWindow",):
     getattr(user32, name).argtypes = [wintypes.HWND]
-user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 
 
 def utc_now():
@@ -166,7 +166,7 @@ def set_text(widget, chunks):
 
 
 class Dashboard:
-    def __init__(self, root, config, on_error):
+    def __init__(self, root, config, on_error, instance):
         self.root, self.config, self.on_error = root, config, on_error
         self.snap, self.probe, self.log = data.Snapshot(), None, deque(maxlen=LOG_LINES)
         self.shown_history = self.shown_done = self.shown_imported = None
@@ -174,6 +174,8 @@ class Dashboard:
         self.groups, self.jobs, self.sort = {}, {}, ("last", True)
         self.log_shown, self.fitted = [], 0
         self.events = queue.Queue()
+        self.tray = tray.Tray(instance, lambda name: self.events.put(("tray", name)))
+        self.in_tray = self.tray.open()
         self.scale = root.winfo_fpixels("1i") / 96
         self.settings = self.load_settings()
         self.vars = {}
@@ -441,6 +443,28 @@ class Dashboard:
             self.root.geometry(self.full_size)
 
     def close(self):
+        """The window's X: keep running as the tray icon."""
+        self.save_settings()
+        if self.in_tray:
+            self.root.withdraw()
+        else:
+            self.root.destroy()  # no icon to come back from
+
+    def show(self):
+        self.root.deiconify()
+        self.root.state("normal")
+        self.root.lift()
+        self.root.update_idletasks()
+        user32.SetForegroundWindow(int(self.root.wm_frame(), 16))
+
+    def quit(self):
+        self.save_settings()
+        self.tray.close()
+        self.root.destroy()
+
+    def save_settings(self):
+        if self.root.state() == "withdrawn":
+            return  # saved when it was closed
         if self.root.state() != "normal":
             self.root.state("normal")
             self.root.update_idletasks()
@@ -453,7 +477,6 @@ class Dashboard:
                 json.dump(values, f, indent=1)
         except OSError:
             pass
-        self.root.destroy()
 
     def open_path(self, path):
         try:
@@ -469,6 +492,14 @@ class Dashboard:
                 kind, *values = self.events.get_nowait()
                 if kind == "files":
                     self.on_files(*values)
+                elif kind == "tray":
+                    if values[0] == "quit":
+                        self.quit()
+                        return
+                    if values[0] == "open":
+                        self.show()
+                    elif str(self.run_button["state"]) != "disabled":
+                        self.run_now()
                 elif kind == "probe":
                     self.probe = values[0]
                 elif kind == "started":
@@ -479,7 +510,8 @@ class Dashboard:
         except queue.Empty:
             pass
         finally:
-            self.root.after(200, self.drain)
+            if self.tray.is_alive() or not self.in_tray:
+                self.root.after(200, self.drain)
 
     def on_files(self, snap, lines, reset):
         self.snap = snap
@@ -512,6 +544,7 @@ class Dashboard:
         now, snap = utc_now(), self.snap
         snap.probe = self.probe
         key, colour, text = data.overall(snap, self.config.path, now)
+        self.tray.update(COLOURS[TRAY_COLOURS[colour]], f"Graph sync: {text}")
         short = text if len(text) <= 160 else text[:160] + " ..."
         self.badge.configure(text=short, bg=COLOURS[colour])
         title = f"Graph sync - {text.split('  ')[0]}"
@@ -810,18 +843,6 @@ class Dashboard:
 # --- start -------------------------------------------------------------------------------------------------
 
 
-def focus_existing(prop):
-    """Bring the window that carries `prop` to the front."""
-    def visit(hwnd, _):
-        if user32.GetPropW(hwnd, prop):
-            if user32.IsIconic(hwnd):
-                user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-            user32.SetForegroundWindow(hwnd)
-            return False
-        return True
-    user32.EnumWindows(ENUM_PROC(visit), 0)
-
-
 def main():
     args = sys.argv[1:]
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sync.config.json")
@@ -844,7 +865,7 @@ def main():
     name = "osgraph-dashboard-" + hashlib.sha256(key.encode()).hexdigest()[:16]
     mutex = kernel32.CreateMutexW(None, False, "Local\\" + name)  # held until the process ends
     if mutex and ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
-        focus_existing(name)
+        tray.show_existing(name)
         return
 
     def on_error(text):
@@ -858,10 +879,9 @@ def main():
 
     root.report_callback_exception = lambda *exc: on_error("".join(traceback.format_exception(*exc)))
     try:
-        Dashboard(root, config, on_error)
-        root.deiconify()
-        root.update_idletasks()
-        user32.SetPropW(int(root.wm_frame(), 16), name, 1)
+        dashboard = Dashboard(root, config, on_error, name)
+        if "--tray" not in args or not dashboard.in_tray:
+            root.deiconify()
         root.mainloop()
     except Exception as err:
         on_error(traceback.format_exc())

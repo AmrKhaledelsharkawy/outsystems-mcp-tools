@@ -31,9 +31,10 @@ function Install-Dashboard($config) {
     $pythonw = Find-Pythonw
     if (-not $pythonw) { Write-Warning "No Python 3.10+ with Tk found: the dashboard shortcut was not created."; return }
     foreach ($path in $dashboardLinks | Select-Object -First $(if ($DashboardAtLogon) { 2 } else { 1 })) {
+        $iconOnly = if ($path -eq $dashboardLinks[1]) { " --tray" } else { "" } # at logon: no window
         $link = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
         $link.TargetPath = $pythonw
-        $link.Arguments = "`"$PSScriptRoot\dashboard.pyw`" --config `"$config`""
+        $link.Arguments = "`"$PSScriptRoot\dashboard.pyw`" --config `"$config`"$iconOnly"
         $link.WorkingDirectory = Split-Path $config
         $link.Save()
         "Created $path"

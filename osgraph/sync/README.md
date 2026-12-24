@@ -56,3 +56,10 @@ in sight. It is read-only; *Run now* starts the scheduled sync task early. It ne
 | `skip` | Regex of module names never refreshed |
 | `reportUnscoped` | Regex of module names to log when published but not in the scope |
 | `tokenDirs`, `readerTokenCache` | Optional, off by default. Pulling needs a Service Studio session token, and Studio asks you to approve a new one after each restart. With both set, a `token.txt` you have already approved under those folders is handed to the reader instead. It carries the same rights as the session that created it |
+
+## Tray icon
+
+Closing the dashboard leaves a disc in the notification area: green up to date, blue running, red not
+updating (failed, paused, waiting for approval or overdue), grey Service Studio closed. Click it to open
+the window; right-click for Run now and Quit. Windows hides new icons behind the `^` arrow: drag it onto
+the taskbar to keep it in view. `-DashboardAtLogon` starts the icon when you sign in.
