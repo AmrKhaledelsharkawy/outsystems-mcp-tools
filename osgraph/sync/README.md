@@ -24,6 +24,10 @@ commands besides what `import-oml` uses, and `npm ci && npm run build` done in `
 3. `.\install.ps1 -Config C:\path\to\sync.config.json`
 4. Close Service Studio, open it with the **Service Studio (graph sync)** shortcut and sign in.
 
+If the reader keeps warm background workers, turn them off for the folder that holds the config (for this
+reader: `<reader> config set performance.warm false --dir <folder>`). They hold memory between runs and
+outlive a reader that was stopped, and `query` gains nothing from them.
+
 The first run refreshes every module published after the date of its file in `models`. A file's date can
 be newer than its contents (an old export copied or downloaded later): then start once with
 `node sync.mjs --config <file> --since <date the export was made>`.

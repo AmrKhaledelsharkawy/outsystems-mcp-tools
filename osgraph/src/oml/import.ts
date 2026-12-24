@@ -3,9 +3,10 @@
  * user-supplied model-reader executable. Read commands only (`version`, `inspect --header`, `query`),
  * argument arrays, no shell. Writes under its own graph directory: live captures are never touched.
  */
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { freemem } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { resolveScopeSnapshotPath, writeFileAtomic } from "../graph/index.js";
 import type { LayerRules } from "../layers/rules.js";
@@ -30,28 +31,46 @@ const OML_MAX_BYTES = 400 * 1024 * 1024;
 
 export type OmlRunner = (args: string[]) => Promise<unknown>;
 
+/** The reader's own limit, or ours. It says the machine was too slow, not that an element is bad. */
+export class ReaderTimeoutError extends OsgraphToolError {
+  constructor(message: string) {
+    super("READER_FAILED", message, {});
+  }
+}
+const TIMED_OUT = /did not answer in \d+ ?s|timed out/i;
+const readerError = (message: string): OsgraphToolError =>
+  TIMED_OUT.test(message) ? new ReaderTimeoutError(message) : new OsgraphToolError("READER_FAILED", message, {});
+
+/** The reader starts a worker of its own, which outlives it unless the whole tree is ended. */
+function killTree(pid: number | undefined): void {
+  if (pid === undefined) return;
+  if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true });
+  else process.kill(pid, "SIGKILL");
+}
+
 /** Runs the pinned executable and parses its JSON. A non-zero exit with JSON on stdout is returned. */
 export function createOmlRunner(executable: string): OmlRunner {
   return (args) =>
     new Promise((done, reject) => {
-      execFile(
+      let expired = false;
+      const child = execFile(
         executable,
         args,
-        { timeout: OML_TIMEOUT_MS, maxBuffer: OML_MAX_BYTES, windowsHide: true, shell: false },
-        (error, stdout, stderr) => {
+        { maxBuffer: OML_MAX_BYTES, windowsHide: true, shell: false },
+        (_error, stdout, stderr) => {
+          clearTimeout(timer);
           try {
             done(JSON.parse(stdout));
           } catch {
-            reject(
-              new OsgraphToolError(
-                "READER_FAILED",
-                `reader ${args[0]} failed: ${error?.killed ? "timed out" : stderr.trim().slice(0, 400) || "no JSON output"}`,
-                { args: args.slice(0, 2) }
-              )
-            );
+            const why = expired ? "timed out" : stderr.trim().slice(0, 400) || "no JSON output";
+            reject(readerError(`reader ${args[0]} failed: ${why}`));
           }
         }
       );
+      const timer = setTimeout(() => {
+        expired = true;
+        killTree(child.pid);
+      }, OML_TIMEOUT_MS);
     });
 }
 
@@ -142,7 +161,7 @@ async function ask(run: OmlRunner, file: string, query: string): Promise<ModuleM
   const model = answer.data?.Root;
   // a shortened answer would read as elements that do not exist
   if (model === undefined || (answer.cut?.length ?? 0) > 0) {
-    throw new OsgraphToolError("READER_FAILED", `query: ${answer.error ?? "incomplete answer"}`, {});
+    throw readerError(`query: ${answer.error ?? "incomplete answer"}`);
   }
   return model;
 }
@@ -151,13 +170,22 @@ async function ask(run: OmlRunner, file: string, query: string): Promise<ModuleM
  * One query per module. One element the reader cannot render fails the whole answer, so then the sections
  * are read one at a time, then UI flow by UI flow, then node by node inside a failing flow: only the
  * bad element is skipped, and it is named. A section other than screens and blocks that fails still fails the module.
+ * A time-out never starts this: every smaller query loads the module again, so it would only add load.
  */
-async function readModel(run: OmlRunner, file: string): Promise<{ model: ModuleModel; skipped: SkippedRead[] }> {
+async function readModel(
+  run: OmlRunner,
+  file: string,
+  onFallback: () => void
+): Promise<{ model: ModuleModel; skipped: SkippedRead[] }> {
+  const rethrowUnlessRenderError = (err: unknown): void => {
+    if (!(err instanceof OsgraphToolError) || err instanceof ReaderTimeoutError) throw err;
+  };
   try {
     return { model: await ask(run, file, MODULE_QUERY), skipped: [] };
   } catch (err) {
-    if (!(err instanceof OsgraphToolError)) throw err;
+    rethrowUnlessRenderError(err);
   }
+  onFallback();
   const model: ModuleModel = {};
   const skipped: SkippedRead[] = [];
   for (const [section, query] of PLAIN_SECTIONS) {
@@ -170,7 +198,7 @@ async function readModel(run: OmlRunner, file: string): Promise<{ model: ModuleM
         flow.Nodes = (await ask(run, file, oneFlowQuery(section, screen, block, flow.Name)))[section]?.[0]?.Nodes ?? [];
         continue;
       } catch (err) {
-        if (!(err instanceof OsgraphToolError)) throw err;
+        rethrowUnlessRenderError(err);
       }
       const nodes = [];
       for (const node of flow.Nodes ?? []) {
@@ -181,7 +209,7 @@ async function readModel(run: OmlRunner, file: string): Promise<{ model: ModuleM
           const one = (await ask(run, file, flowNodeQuery(section, type, flow.Name, node.Name)))[section];
           nodes.push(...(one?.[0]?.Nodes ?? []).filter((n) => n.__typename === type));
         } catch (err) {
-          if (!(err instanceof OsgraphToolError)) throw err;
+          rethrowUnlessRenderError(err);
           skipped.push({ kind, name: node.Name, reason: "TOOL_ERROR" });
         }
       }
@@ -290,12 +318,34 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
   const now = options.now ?? (() => new Date());
   const modules: ImportedModule[] = [];
   let done = 0;
-  await mapLimit(usable, options.parallel ?? 4, async (module) => {
+  let failures = 0;
+  const timedOut: string[] = [];
+  // one line per module read, so a slow run shows where the time went
+  const timingsPath = join(outDir, scope.name, "import-timings.jsonl");
+  const timing = (line: object): void => {
+    mkdirSync(dirname(timingsPath), { recursive: true });
+    if (existsSync(timingsPath) && statSync(timingsPath).size > 1_000_000) writeFileSync(timingsPath, "");
+    appendFileSync(timingsPath, `${JSON.stringify(line)}\n`, "utf8");
+  };
+  const capture = async (module: string, lastTry: boolean): Promise<void> => {
     const { file, key, contentHash, moduleType } = found.get(module)![0];
     const sha256 = hashes.get(module)!;
     try {
       const cached = current.has(module);
       if (!cached) {
+        const started = Date.now();
+        const facts = { module, fileBytes: statSync(file).size, freeMemMB: Math.round(freemem() / 1048576), alone: lastTry };
+        let fallback = false;
+        const note = (outcome: string): void =>
+          timing({ at: new Date(started).toISOString(), ...facts, ms: Date.now() - started, fallback, outcome });
+        let read: Awaited<ReturnType<typeof readModel>>;
+        try {
+          read = await readModel(run, file, () => (fallback = true));
+        } catch (err) {
+          note(err instanceof ReaderTimeoutError ? "timeout" : "error");
+          throw err;
+        }
+        note("ok");
         writeCapture({
           graphDir: outDir,
           scope: scope.name,
@@ -304,7 +354,7 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
           moduleKey: key,
           moduleVersion: contentHash,
           capturedAt: now().toISOString(),
-          ...(await readModel(run, file))
+          ...read
         });
         writeFileSync(
           sourcePath(module),
@@ -314,11 +364,20 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
       }
       modules.push({ module, file, sha256, key, contentHash, cached });
     } catch (err) {
+      if (err instanceof ReaderTimeoutError && !lastTry) {
+        timedOut.push(module);
+        log(`import-oml: ${module} timed out, to be read again on its own`);
+        return;
+      }
+      failures++;
       failed.push({ file: basename(file), message: err instanceof Error ? err.message : String(err) });
       missing.push(module);
     }
-    log(`import-oml: ${++done}/${usable.length} ${module}`);
-  });
+    log(`import-oml: ${++done}/${usable.length} ${module}${failures > 0 ? ` (${failures} failed)` : ""}`);
+  };
+  await mapLimit(usable, options.parallel ?? 4, (module) => capture(module, false));
+  // one at a time: the usual cause is too many large modules loaded at once
+  for (const module of timedOut) await capture(module, true);
 
   const order = new Map(scope.modules.map((m, i) => [m, i]));
   modules.sort((a, b) => order.get(a.module)! - order.get(b.module)!);

@@ -1,7 +1,7 @@
 // Refreshes a scope's graph with only the modules published since the last successful run.
 // Read-only on Service Studio. Run: node sync.mjs --config <sync.config.json> [--dry-run] [--since <date>]
 // --since restarts from that date: everything published after it is refreshed again.
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { basename, dirname, join, resolve } from "node:path";
@@ -59,6 +59,21 @@ const saveRecord = () => {
 };
 const run = (file, args, extra = {}) =>
   execFileSync(file, args, { encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true, timeout: 25 * 60_000, ...extra });
+
+/** As `run`, but a time-out ends the whole process tree: the importer's readers and their workers too. */
+const runTree = (file, args, { timeout, ...options }) =>
+  new Promise((done, reject) => {
+    let expired = false;
+    const child = execFile(file, args, { encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true, ...options }, (error, stdout, stderr) => {
+      clearTimeout(timer);
+      if (!error) return done(stdout);
+      reject(Object.assign(error, { stdout, stderr, status: expired ? "ETIMEDOUT" : error.code }));
+    });
+    const timer = setTimeout(() => {
+      expired = true;
+      spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
+    }, timeout);
+  });
 
 const studioReady = () =>
   new Promise((done) => {
@@ -182,11 +197,11 @@ async function sync() {
     const env = { ...process.env, OSGRAPH_SCOPES_DIR: SCOPES };
     delete env.OSGRAPH_GRAPH_DIR;
     log("importing");
-    const out = run(
+    const out = await runTree(
       process.execPath,
       [CLI, "import-oml", "--scope", SCOPE, "--input", MODELS, "--reader", READER, "--out", GRAPH_DIR],
       // A short-of-memory machine can take far longer than usual, and a run cut short is redone in full.
-      { cwd: HOME, env, stdio: ["ignore", "pipe", "pipe"], timeout: 60 * 60_000 }
+      { cwd: HOME, env, timeout: 60 * 60_000 }
     );
     record.summary = out.split("\n").map((l) => l.trim()).filter((l) => /added|graph\.json|flows\.json/.test(l)).join(" | ");
     log(record.summary);
