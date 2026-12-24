@@ -23,7 +23,11 @@ commands besides what `import-oml` uses, and `npm ci && npm run build` done in `
 3. `.\install.ps1 -Config C:\path\to\sync.config.json`
 4. Close Service Studio, open it with the **Service Studio (graph sync)** shortcut and sign in.
 
-`node sync.mjs --config <file> --dry-run` lists what a run would refresh.
+The first run refreshes every module published after the date of its file in `models`. A file's date can
+be newer than its contents (an old export copied or downloaded later): then start once with
+`node sync.mjs --config <file> --since <date the export was made>`.
+
+`node sync.mjs --config <file> --dry-run` lists what a run would refresh and records no progress.
 `.\watch-studio.ps1 -Test` shows the warning. `.\install.ps1 -Uninstall` removes everything it created.
 
 ## Settings

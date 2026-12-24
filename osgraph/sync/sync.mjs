@@ -1,5 +1,6 @@
 // Refreshes a scope's graph with only the modules published since the last successful run.
-// Read-only on Service Studio. Run: node sync.mjs --config <sync.config.json> [--dry-run]
+// Read-only on Service Studio. Run: node sync.mjs --config <sync.config.json> [--dry-run] [--since <date>]
+// --since restarts from that date: everything published after it is refreshed again.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -30,6 +31,7 @@ const STATE = join(HOME, "state.json");
 const LOCK = join(HOME, "sync.lock");
 const LOG = join(HOME, "sync.log");
 const DRY = process.argv.includes("--dry-run");
+const SINCE = argAfter("--since");
 
 const log = (line) => {
   const text = `${new Date().toISOString()} ${line}`;
@@ -88,14 +90,32 @@ async function useApprovedToken() {
   }
 }
 
+/**
+ * Where to start when there is no state, or with `--since`. The first run must not assume the model files
+ * are current: each module counts as current only up to the date of its own file. A file's date can be
+ * newer than its contents (an old export copied today), which is what `--since` is for.
+ */
+function initialState() {
+  if (process.argv.includes("--since")) {
+    if (Number.isNaN(Date.parse(SINCE))) throw new Error("--since needs a date, such as 2026-01-31");
+    const from = new Date(SINCE).toISOString();
+    return { baseline: from, lastCheck: from, done: {} };
+  }
+  const done = Object.fromEntries([...omlByModule(MODELS)].map(([name, file]) => [name, statSync(file).mtime.toISOString()]));
+  const oldest = Object.values(done).sort()[0];
+  if (!oldest) throw new Error(`no .oml files in ${MODELS}: export the scope's modules there, or pass --since <date>`);
+  return { baseline: oldest, lastCheck: oldest, done };
+}
+
 async function sync() {
   if (!(await studioReady())) return log("skip: Service Studio is not running with the reader's add-on");
-  if (!existsSync(STATE)) {
-    const now = new Date().toISOString();
-    writeFileSync(STATE, JSON.stringify({ baseline: now, lastCheck: now, done: {} }, null, 2));
-    return log("first run: baseline recorded; modules published from now on are refreshed");
+  const fresh = process.argv.includes("--since") || !existsSync(STATE);
+  const state = fresh ? initialState() : JSON.parse(readFileSync(STATE, "utf8"));
+  if (fresh) {
+    log(`starting from ${state.lastCheck}`);
+    // Saved before anything is pulled: a failed run must not take the newer files' dates as its start.
+    if (!DRY) writeFileSync(STATE, JSON.stringify(state, null, 2));
   }
-  const state = JSON.parse(readFileSync(STATE, "utf8"));
   const started = new Date().toISOString();
   const since = new Date(Date.parse(state.lastCheck) - 86_400_000).toISOString().slice(0, 10);
   const feed = JSON.parse(run(READER, ["studio", "changes", "--since", since]));
