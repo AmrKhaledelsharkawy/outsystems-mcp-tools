@@ -139,7 +139,7 @@ async function sync() {
     const out = run(
       process.execPath,
       [CLI, "import-oml", "--scope", SCOPE, "--input", MODELS, "--reader", READER, "--out", GRAPH_DIR],
-      { cwd: HOME, env, stdio: ["ignore", "pipe", "ignore"] }
+      { cwd: HOME, env, stdio: ["ignore", "pipe", "pipe"] }
     );
     log(out.split("\n").map((l) => l.trim()).filter((l) => /added|graph\.json|flows\.json/.test(l)).join(" | "));
     for (const c of changed) state.done[c.module] = c.at;
@@ -164,7 +164,10 @@ if (existsSync(LOCK) && alive(Number(readFileSync(LOCK, "utf8")))) {
   try {
     await sync();
   } catch (err) {
-    log(`FAILED: ${String(err.stderr || err.message).slice(0, 600)}`);
+    // The reason is at the end of the error output, or on stdout when stderr is empty.
+    const tail = (text) => String(text ?? "").trim().slice(-1500).replace(/\s*\r?\n\s*/g, " | ");
+    const why = tail(err.stderr) || tail(err.stdout);
+    log(`FAILED (${err.status ?? err.code ?? "error"}): ${why || err.message.slice(0, 600)}`);
     process.exitCode = 1;
   } finally {
     rmSync(LOCK, { force: true });
