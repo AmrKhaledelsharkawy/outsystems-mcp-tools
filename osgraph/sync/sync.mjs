@@ -30,14 +30,32 @@ const PULL = join(HOME, "pull");
 const STATE = join(HOME, "state.json");
 const LOCK = join(HOME, "sync.lock");
 const LOG = join(HOME, "sync.log");
+const RUNS = join(HOME, "runs.jsonl"); // one record per run, read by the dashboard
 const DRY = process.argv.includes("--dry-run");
 const SINCE = argAfter("--since");
+const record = { v: 1, started: new Date().toISOString(), dryRun: DRY, result: "failed" };
 
 const log = (line) => {
   const text = `${new Date().toISOString()} ${line}`;
   console.log(text);
   if (existsSync(LOG) && statSync(LOG).size > 1_000_000) writeFileSync(LOG, "");
   appendFileSync(LOG, text + "\n");
+};
+const skip = (reason) => {
+  Object.assign(record, { result: "skipped", reason });
+  log(`skip: ${reason}`);
+};
+const saveRecord = () => {
+  try {
+    record.ended = new Date().toISOString();
+    record.durationMs = Date.parse(record.ended) - Date.parse(record.started);
+    if (existsSync(RUNS) && statSync(RUNS).size > 2_000_000) {
+      writeFileSync(RUNS, readFileSync(RUNS, "utf8").trimEnd().split("\n").slice(-1000).join("\n") + "\n");
+    }
+    appendFileSync(RUNS, JSON.stringify(record) + "\n");
+  } catch {
+    // The history is a convenience: a problem with it must never fail a sync.
+  }
 };
 const run = (file, args, extra = {}) =>
   execFileSync(file, args, { encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true, timeout: 25 * 60_000, ...extra });
@@ -108,7 +126,7 @@ function initialState() {
 }
 
 async function sync() {
-  if (!(await studioReady())) return log("skip: Service Studio is not running with the reader's add-on");
+  if (!(await studioReady())) return skip("Service Studio is not running with the reader's add-on");
   const fresh = process.argv.includes("--since") || !existsSync(STATE);
   const state = fresh ? initialState() : JSON.parse(readFileSync(STATE, "utf8"));
   if (fresh) {
@@ -133,12 +151,19 @@ async function sync() {
   const unscoped = [...latest.values()].filter(
     (c) => !inScope.has(c.module) && UNSCOPED?.test(c.module) && Date.parse(c.at) > Date.parse(state.lastCheck)
   );
+  record.modules = changed.map((c) => ({ name: c.module, application: c.application, at: c.at }));
+  if (unscoped.length) record.unscoped = unscoped.map((c) => c.module);
   if (unscoped.length) log(`note: not in scope: ${unscoped.map((c) => c.module).join(", ")}`);
-  if (DRY) return log(`dry run: ${changed.length} changed: ${changed.map((c) => c.module).join(", ") || "-"}`);
+  const names = changed.map((c) => c.module).join(", ");
+  if (DRY) {
+    record.result = "dry-run";
+    return log(`dry run: ${changed.length} changed: ${names || "-"}`);
+  }
 
   if (changed.length) {
     // No accepted token: skip rather than raise a dialog while someone is working; retried next run.
-    if (!(await useApprovedToken())) return log(`skip: ${changed.length} changed, but no token.txt is accepted by Studio`);
+    if (!(await useApprovedToken())) return skip(`${changed.length} changed, but no token.txt is accepted by Studio`);
+    log(`pulling ${changed.length}: ${names}`);
     rmSync(PULL, { recursive: true, force: true });
     mkdirSync(PULL, { recursive: true });
     const apps = [...new Set(changed.map((c) => c.application))].join(",");
@@ -156,17 +181,20 @@ async function sync() {
     // OSGRAPH_GRAPH_DIR must be unset, or the importer refuses to write into the served graph.
     const env = { ...process.env, OSGRAPH_SCOPES_DIR: SCOPES };
     delete env.OSGRAPH_GRAPH_DIR;
+    log("importing");
     const out = run(
       process.execPath,
       [CLI, "import-oml", "--scope", SCOPE, "--input", MODELS, "--reader", READER, "--out", GRAPH_DIR],
       { cwd: HOME, env, stdio: ["ignore", "pipe", "pipe"] }
     );
-    log(out.split("\n").map((l) => l.trim()).filter((l) => /added|graph\.json|flows\.json/.test(l)).join(" | "));
+    record.summary = out.split("\n").map((l) => l.trim()).filter((l) => /added|graph\.json|flows\.json/.test(l)).join(" | ");
+    log(record.summary);
     for (const c of changed) state.done[c.module] = c.at;
   }
   state.lastCheck = started;
   writeFileSync(STATE, JSON.stringify(state, null, 2));
-  log(changed.length ? `rebuilt: ${changed.map((c) => c.module).join(", ")}` : "no changes");
+  record.result = changed.length ? "rebuilt" : "no-changes";
+  log(changed.length ? `rebuilt: ${names}` : "no changes");
 }
 
 const alive = (pid) => {
@@ -178,7 +206,7 @@ const alive = (pid) => {
   }
 };
 if (existsSync(LOCK) && alive(Number(readFileSync(LOCK, "utf8")))) {
-  log("skip: a run is already in progress");
+  skip("a run is already in progress");
 } else {
   writeFileSync(LOCK, String(process.pid));
   try {
@@ -187,9 +215,11 @@ if (existsSync(LOCK) && alive(Number(readFileSync(LOCK, "utf8")))) {
     // The reason is at the end of the error output, or on stdout when stderr is empty.
     const tail = (text) => String(text ?? "").trim().slice(-1500).replace(/\s*\r?\n\s*/g, " | ");
     const why = tail(err.stderr) || tail(err.stdout);
-    log(`FAILED (${err.status ?? err.code ?? "error"}): ${why || err.message.slice(0, 600)}`);
+    Object.assign(record, { result: "failed", error: why || err.message.slice(0, 600), exit: err.status ?? err.code ?? "error" });
+    log(`FAILED (${record.exit}): ${record.error}`);
     process.exitCode = 1;
   } finally {
     rmSync(LOCK, { force: true });
   }
 }
+saveRecord();

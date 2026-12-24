@@ -7,8 +7,9 @@ Refreshes a scope every 30 minutes with only the modules published since the las
   Nothing changed means nothing is rebuilt. It never edits or publishes a module.
 - `watch-studio.ps1` warns, above other windows, when Service Studio runs without the reader's
   add-on, because the sync is paused then.
-- `install.ps1` creates a desktop shortcut that starts Service Studio with the add-on, and the two
-  scheduled tasks.
+- `dashboard.pyw` is a window that shows what the sync did and when it runs next (see below).
+- `install.ps1` creates a desktop shortcut that starts Service Studio with the add-on, one that opens
+  the dashboard, and the two scheduled tasks.
 
 ## Requirements
 
@@ -29,6 +30,21 @@ be newer than its contents (an old export copied or downloaded later): then star
 
 `node sync.mjs --config <file> --dry-run` lists what a run would refresh and records no progress.
 `.\watch-studio.ps1 -Test` shows the warning. `.\install.ps1 -Uninstall` removes everything it created.
+
+## Dashboard
+
+The **Graph sync dashboard** shortcut opens a window with the current state (up to date, running,
+paused, failed), the next run, and four tabs: every run with the modules it rebuilt, totals per module,
+the log, and the schedule and graph details. Tick *Compact* and *Always on top* to keep only the header
+in sight. It is read-only; *Run now* starts the scheduled sync task early. It never reads a session token.
+
+- Needs Python 3.10 or newer with Tk (part of the python.org installer), nothing else. Without it the
+  sync works and only the shortcut is missing.
+- `.\install.ps1 -Config <file> -DashboardOnly` creates only this shortcut and leaves the scheduled
+  tasks alone. Add `-DashboardAtLogon` to open the dashboard at every logon.
+- History comes from `runs.jsonl`, next to the config: `sync.mjs` appends one JSON record per run
+  (start, end, result, modules, reason or error). Runs older than its first record come from `sync.log`.
+- Tests: `python -m unittest discover osgraph/sync/tests` from the repository root.
 
 ## Settings
 
