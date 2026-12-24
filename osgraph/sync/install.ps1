@@ -82,7 +82,7 @@ $common = @{ MultipleInstances = "IgnoreNew"; AllowStartIfOnBatteries = $true; D
 $action = New-ScheduledTaskAction -Execute "conhost.exe" -WorkingDirectory $home_ `
     -Argument "--headless `"$node`" `"$PSScriptRoot\sync.mjs`" --config `"$Config`""
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes $Minutes)
-$set = New-ScheduledTaskSettingsSet @common -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes ([Math]::Max($Minutes - 1, 29)))
+$set = New-ScheduledTaskSettingsSet @common -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes ([Math]::Max($Minutes - 1, 75)) # above the import's own 60-minute limit)
 Register-ScheduledTask -TaskName "osgraph-sync" -Action $action -Trigger $trigger -Settings $set -Principal $principal | Out-Null
 
 $action = New-ScheduledTaskAction -Execute "conhost.exe" `

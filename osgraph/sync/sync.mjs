@@ -185,7 +185,8 @@ async function sync() {
     const out = run(
       process.execPath,
       [CLI, "import-oml", "--scope", SCOPE, "--input", MODELS, "--reader", READER, "--out", GRAPH_DIR],
-      { cwd: HOME, env, stdio: ["ignore", "pipe", "pipe"] }
+      // A short-of-memory machine can take far longer than usual, and a run cut short is redone in full.
+      { cwd: HOME, env, stdio: ["ignore", "pipe", "pipe"], timeout: 60 * 60_000 }
     );
     record.summary = out.split("\n").map((l) => l.trim()).filter((l) => /added|graph\.json|flows\.json/.test(l)).join(" | ");
     log(record.summary);
