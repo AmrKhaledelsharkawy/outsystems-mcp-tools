@@ -1,19 +1,27 @@
 # osopener
 
-An MCP server that **opens and closes OutSystems 11 modules in a running Service
-Studio** — so an agent can read a module that isn't on screen yet.
+> [!IMPORTANT]
+> **Retired · December 2026.** Use the official OutSystems Service Studio MCP for new installations. OS Opener was built to bridge the gap before native module opening and closing were available. Service Studio 11.55.99 introduced those capabilities, and 11.55.102 (MCP contract 5) adds further native module and dependency tools. The legacy code is retained; new feature development is no longer planned.
+>
+> See the [official MCP skill v2.0.1](https://github.com/OutSystems/outsystems11-mcp/releases/tag/v2.0.1) and [module discovery reference](https://github.com/OutSystems/outsystems11-mcp/blob/v2.0.1/servicestudio-mcp-oml/reference/module-discovery.md).
 
-Service Studio's own MCP server (`servicestudio`) can only read the module that is
-**currently open**. Ask it for anything else and it answers, misleadingly:
+## Migration to the official MCP
 
-> `No module is currently open in Service Studio.`
+| Legacy workflow | Recommended replacement |
+|---|---|
+| Find and list modules | Native `searchApps` and `listOpenModules` |
+| Open a module | Native `openModule` |
+| Close a module | Native `closeModule` |
+| Add or refresh dependencies | Native `searchDependencyElements`, `addDependency`, `refreshReferences` where supported |
+| Bring Studio to the foreground | Use the operating system manually if necessary |
 
-…even when other modules *are* open. That message really means *"that name is not an
-open module"*. osopener is the missing piece: it opens the module for you, confirms it
-through `listApps`, and gets out of the way.
+Use the official tool schemas and the session's reported contract; these are not drop-in replacements for every OS Opener argument or UI behavior. Finish pending reads before closing a module and respect unsaved-change prompts. Verify your workflow before removing the legacy MCP entry from your client configuration.
 
-It does this by driving the real Service Studio UI (Windows UI Automation +
-keyboard), because Service Studio exposes no API for opening a module.
+OSGraph no longer depends on OS Opener: it builds from local `.oml` files. [Token Manager](../outsystems-token-manager/) remains available independently.
+
+## Legacy reference
+
+The rest of this document describes the preserved Windows UI Automation server and its historical behavior. It is for existing installations, not the recommended setup for new users.
 
 > **Windows only.** osopener drives Win32 UI Automation. It refuses to start on any
 > other platform.
