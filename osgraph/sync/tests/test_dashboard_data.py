@@ -243,6 +243,20 @@ class State(unittest.TestCase):
     def key(self, snap):
         return d.overall(snap, CONFIG, NOW)[0]
 
+    def test_approval_after_a_skipped_run(self):
+        waiting = self.snap(("skipped", "3 changed, but no token.txt is accepted by Studio")).runs
+        started = waiting[0].started or waiting[0].ended
+        self.assertTrue(d.approved_since(waiting, started + timedelta(seconds=12)))
+        self.assertFalse(d.approved_since(waiting, started - timedelta(minutes=5)))
+        self.assertFalse(d.approved_since(waiting, None))
+        self.assertFalse(d.approved_since(self.snap(("no-changes", "")).runs, NOW))
+        with tempfile.TemporaryDirectory() as home:
+            config = d.Config(os.path.join(home, "sync.config.json"), home, {}, ("ws",))
+            self.assertIsNone(d.newest_token_time(config))
+            os.makedirs(os.path.join(home, "ws", "a"))
+            open(os.path.join(home, "ws", "a", "token.txt"), "w").close()
+            self.assertIsNotNone(d.newest_token_time(config))
+
     def test_rules(self):
         failed, waiting = ("failed", ""), ("skipped", "3 changed, but no token.txt is accepted by Studio")
         lock = d.Lock(True, True, NOW - timedelta(seconds=75))

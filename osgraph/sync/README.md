@@ -41,6 +41,8 @@ The **Graph sync dashboard** shortcut opens a window with the current state (up 
 paused, failed), the next run, and four tabs: every run with the modules it rebuilt, totals per module,
 the log, and the schedule and graph details. Tick *Compact* and *Always on top* to keep only the header
 in sight. It is read-only; *Run now* starts the scheduled sync task early. It never reads a session token.
+When a run gave up for want of an approved session and a `token.txt` under `tokenDirs` is saved afterwards,
+it starts the task once by itself (it looks only at the file's date), as long as the window or its tray icon runs.
 
 - Needs Python 3.10 or newer with Tk (part of the python.org installer), nothing else. Without it the
   sync works and only the shortcut is missing.

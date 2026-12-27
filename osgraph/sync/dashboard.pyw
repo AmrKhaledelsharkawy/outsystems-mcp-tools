@@ -171,6 +171,7 @@ class Dashboard:
         self.snap, self.probe, self.log = data.Snapshot(), None, deque(maxlen=LOG_LINES)
         self.shown_history = self.shown_done = self.shown_imported = None
         self.starting_until, self.colour, self.day = 0.0, None, None
+        self.retried = None  # the approval a run was already started for
         self.groups, self.jobs, self.sort = {}, {}, ("last", True)
         self.log_shown, self.fitted = [], 0
         self.events = queue.Queue()
@@ -583,6 +584,11 @@ class Dashboard:
             why = "Starting"
         self.run_tip.text = why or "Starts the scheduled sync task now"
         self.run_button.configure(state="disabled" if why else "normal")
+
+        # Approved after the last run gave up: run now instead of showing "not approved" until the next one.
+        if not why and snap.token_at != self.retried and data.approved_since(snap.runs, snap.token_at):
+            self.retried = snap.token_at
+            self.run_now()
 
     def studio_text(self):
         if self.snap.port:

@@ -12,6 +12,7 @@ import re
 import socket
 import subprocess
 import sys
+import time
 from ctypes import wintypes
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -107,6 +108,7 @@ class Config:
     path: str
     home: str
     values: dict
+    token_dirs: tuple = field(default=(), repr=False)  # searched for file dates only, never shown
 
     @property
     def port(self):
@@ -126,7 +128,8 @@ def load_config(path):
         raw = json.load(f)
     if not isinstance(raw, dict):
         raise ValueError("the config is not a JSON object")
-    return Config(path, os.path.dirname(path), {k: raw[k] for k in CONFIG_KEYS if k in raw})
+    return Config(path, os.path.dirname(path), {k: raw[k] for k in CONFIG_KEYS if k in raw},
+                  tuple(raw.get("tokenDirs") or ()))
 
 
 # --- reading files another process is writing -------------------------------------------------------
@@ -505,6 +508,40 @@ def start_sync_task():
         return str(err)
 
 
+# --- a session approved after a run gave up -------------------------------------------------------------------
+
+_NO_TOKEN = re.compile(r"(\d+) changed, but no")
+
+
+def waiting_run(runs):
+    """The last real run when it gave up for want of an approved session, else None."""
+    latest = next((r for r in runs if not r.dry_run), None)
+    return latest if latest and latest.result == "skipped" and _NO_TOKEN.match(latest.reason) else None
+
+
+def newest_token_time(config):
+    """When a token.txt under the config's `tokenDirs` was last saved. Only dates are read, never a token."""
+    newest = 0.0
+    for folder in config.token_dirs:
+        root = os.path.normpath(os.path.join(config.home, folder))
+        for where, dirs, files in os.walk(root):
+            deep = where[len(root):].count(os.sep) >= 6
+            dirs[:] = [] if deep else [n for n in dirs if n not in ("node_modules", ".git")]
+            if "token.txt" in files:
+                try:
+                    newest = max(newest, os.stat(os.path.join(where, "token.txt")).st_mtime)
+                except OSError:
+                    pass
+    return datetime.fromtimestamp(newest, timezone.utc) if newest else None
+
+
+def approved_since(runs, token_at):
+    """True when a run is waiting and a session was saved after it started, so another run can succeed."""
+    run = waiting_run(runs)
+    since = run and (run.started or run.ended)
+    return bool(since and token_at and token_at > since)
+
+
 # --- overall state -----------------------------------------------------------------------------------------
 
 
@@ -520,6 +557,7 @@ class Snapshot:
     meta: dict | None = None
     imported: dict | None = None  # module -> re-rendered by the last import
     files: dict = field(default_factory=dict)  # graph.json / flows.json -> (size, modified)
+    token_at: datetime | None = None  # newest saved session, looked up only while a run is waiting for one
 
 
 def schedule_problem(probe, config_path):
@@ -550,7 +588,7 @@ def overall(snap, config_path, now):
         return "failed", "red", "Last run failed"
     if latest and latest.result == "skipped" and latest.reason.startswith("Service Studio is connected to"):
         return "environment", "amber", "Paused: Service Studio is on another environment"
-    if latest and latest.result == "skipped" and (m := re.match(r"(\d+) changed, but no", latest.reason)):
+    if latest and latest.result == "skipped" and (m := _NO_TOKEN.match(latest.reason)):
         return "waiting", "amber", f"Waiting: {plural(int(m.group(1)), 'module')} changed, Studio session not approved"
     # An open port means the add-on answers, so the sync works even if no window was counted.
     if probe and not probe.windows and not snap.port:
@@ -576,6 +614,7 @@ class Files:
         self.log, self.runs_file = Tail(config.file("sync.log")), Tail(config.file("runs.jsonl"))
         self.parser, self.records, self._n = LogParser(), [], 0
         self.history, self.last_line = [], (None, "")
+        self.token_at, self.token_checked = None, 0.0
         self.state = JsonFile(config.file("state.json"), dict)
         self.meta = JsonFile(os.path.join(graph, "meta.json"), dict)
         self.imported = JsonFile(
@@ -614,6 +653,8 @@ class Files:
                 files[name] = (st.st_size, datetime.fromtimestamp(st.st_mtime, timezone.utc))
             except OSError:
                 pass
+        if waiting_run(self.history) and time.monotonic() - self.token_checked >= 10:
+            self.token_at, self.token_checked = newest_token_time(self.config), time.monotonic()
         snap = Snapshot(self.history, lock, None, None, progress, self.state.read(), self.meta.read(),
-                        self.imported.read(), files)
+                        self.imported.read(), files, self.token_at)
         return snap, lines, log_reset
