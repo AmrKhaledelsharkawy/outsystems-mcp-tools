@@ -48,7 +48,7 @@ def signed_in(reader: str) -> tuple[str, str]:
     """(user, environment) of the Studio the module reader is inside; blanks when it cannot say."""
     try:
         done = subprocess.run([reader, "studio", "status"], capture_output=True, text=True, encoding="utf-8",
-                              timeout=60)
+                              timeout=60, check=False)
         status = json.loads(done.stdout)
         return str(status.get("user") or ""), str(status.get("environment") or "")
     except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
