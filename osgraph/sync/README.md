@@ -57,6 +57,7 @@ in sight. It is read-only; *Run now* starts the scheduled sync task early. It ne
 | `reader` | Path of the reader executable |
 | `models` | Folder holding one current file per module |
 | `graphDir`, `scopesDir`, `scope` | As for the other `osgraph` commands |
+| `environment` | Host of the environment the graph is built from, such as `dev.example.com`. A run does nothing while Service Studio is connected elsewhere. Empty: the first one seen is kept |
 | `skip` | Regex of module names never refreshed |
 | `reportUnscoped` | Regex of module names to log when published but not in the scope |
 | `tokenDirs`, `readerTokenCache` | Optional, off by default. Pulling needs a Service Studio session token, and Studio asks you to approve a new one after each restart. With both set, a `token.txt` you have already approved under those folders is handed to the reader instead. It carries the same rights as the session that created it |

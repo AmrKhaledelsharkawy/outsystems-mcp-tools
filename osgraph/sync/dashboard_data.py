@@ -20,7 +20,7 @@ TASK = "osgraph-sync"
 WATCH_TASK = "osgraph-studio-watch"
 CREATE_NO_WINDOW = 0x08000000
 # The only config keys the dashboard keeps. The token keys are deliberately not among them.
-CONFIG_KEYS = ("models", "graphDir", "scope", "skip", "reportUnscoped", "studioPort")
+CONFIG_KEYS = ("models", "graphDir", "scope", "skip", "reportUnscoped", "studioPort", "environment")
 
 
 # --- small parsers -----------------------------------------------------------------------------
@@ -548,6 +548,8 @@ def overall(snap, config_path, now):
         return "paused", "amber", "Paused: Service Studio opened without the add-on"
     if latest and latest.result == "failed":
         return "failed", "red", "Last run failed"
+    if latest and latest.result == "skipped" and latest.reason.startswith("Service Studio is connected to"):
+        return "environment", "amber", "Paused: Service Studio is on another environment"
     if latest and latest.result == "skipped" and (m := re.match(r"(\d+) changed, but no", latest.reason)):
         return "waiting", "amber", f"Waiting: {plural(int(m.group(1)), 'module')} changed, Studio session not approved"
     # An open port means the add-on answers, so the sync works even if no window was counted.

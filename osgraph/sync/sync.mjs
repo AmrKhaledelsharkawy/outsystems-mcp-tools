@@ -153,6 +153,13 @@ async function sync() {
   const since = new Date(Date.parse(state.lastCheck) - 86_400_000).toISOString().slice(0, 10);
   const feed = JSON.parse(run(READER, ["studio", "changes", "--since", since]));
   if (feed.returned !== feed.total) throw new Error(`change list cut: ${feed.returned} of ${feed.total}`);
+  // A graph is built from one environment. Without `environment` in the config, the first one seen is kept.
+  const expected = String(config.environment || state.environment || feed.environment || "").toLowerCase();
+  const elsewhere = (env) => String(env ?? "").toLowerCase() !== expected;
+  const otherEnvironment = (env) =>
+    skip(`Service Studio is connected to ${env || "an unknown environment"}, not ${expected}: nothing is synced`);
+  if (elsewhere(feed.environment)) return otherEnvironment(feed.environment);
+  if (expected) state.environment = expected;
 
   const scope = JSON.parse(readFileSync(join(SCOPES, `${SCOPE}.json`), "utf8"));
   const inScope = new Set((Array.isArray(scope) ? scope : scope.modules).map((m) => m.name ?? m));
@@ -183,6 +190,12 @@ async function sync() {
     mkdirSync(PULL, { recursive: true });
     const apps = [...new Set(changed.map((c) => c.application))].join(",");
     run(READER, ["studio", "pull", "--app", apps, "--version", "published", "--out", PULL]);
+    // Studio may have been logged in elsewhere while the pull ran: ask again before keeping any file.
+    const after = JSON.parse(run(READER, ["studio", "changes", "--since", started.slice(0, 10)])).environment;
+    if (elsewhere(after)) {
+      rmSync(PULL, { recursive: true, force: true });
+      return otherEnvironment(after);
+    }
     const pulled = omlByModule(PULL);
     const current = omlByModule(MODELS);
     for (const c of changed) {

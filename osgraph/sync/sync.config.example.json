@@ -4,6 +4,7 @@
   "graphDir": "../.osgraph",
   "scopesDir": "../scopes",
   "scope": "my-scope",
+  "environment": "",
   "skip": "",
   "reportUnscoped": "",
   "studioPort": 48720,
