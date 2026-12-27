@@ -13,6 +13,7 @@ guessing which one is right.
 | Folder | What it is |
 |---|---|
 | `osgraph/` | MCP server: deterministic dependency graph over a chosen scope, built from `.oml` files |
+| `osrecovery/` | Windows CLI for blocked Service Studio dialogs (Python) |
 | `retired-code/` | Retired code, not built or tested (`osopener/`) |
 | `outsystems-token-manager/` | Claude Code skill + hooks for the Service Studio session token |
 

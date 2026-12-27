@@ -6,6 +6,7 @@ Tools for AI-assisted development against an **OutSystems 11** codebase, built a
 |---|---|---|
 | **[osgraph](osgraph/)** | Active | Deterministic dependency graph and action-flow search from `.oml` files; queries run offline |
 | **[outsystems-token-manager](outsystems-token-manager/)** | Active | Claude Code skill and hooks to manage an approved Service Studio session token |
+| **[osrecovery](osrecovery/)** | Experimental | Reports the dialog blocking Service Studio; dismisses only the save prompt, keeping the module open |
 | **[osopener](retired-code/osopener/)** | Retired, in `retired-code/` | Windows UI Automation MCP server for opening and closing modules |
 
 > **OS Opener is retired as of December 2026.** Its core module-navigation functionality is now available in the official Service Studio MCP: `listOpenModules`, `searchApps`, `openModule` and `closeModule`. Use the native tools for new setups. The current stable Service Studio 11.55.102 (MCP contract 5) also supports native dependency discovery, addition and targeted refresh. See the [official MCP skill v2.0.1](https://github.com/OutSystems/outsystems11-mcp/releases/tag/v2.0.1) and [module navigation guide](https://github.com/OutSystems/outsystems11-mcp/blob/v2.0.1/servicestudio-mcp-oml/reference/module-discovery.md).
