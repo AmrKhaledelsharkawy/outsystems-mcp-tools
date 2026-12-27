@@ -57,3 +57,23 @@ jobs:
       # See the header. `test:published` re-runs the build, which is
       # cheap and keeps the script usable on its own from a fresh clone.
       - run: npm run test:published
+
+  # Tests run over a fake UI: no Service Studio and no OCR packages, so requirements.txt is not installed.
+  osrecovery:
+    name: lint+test (osrecovery, windows-latest)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: osrecovery
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install ruff==0.17.8
+
+      - run: ruff check
+
+      - run: python -m unittest -v

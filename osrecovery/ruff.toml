@@ -1,0 +1,2 @@
+# Present so that a developer's own ruff settings do not apply here: the rules are ruff's defaults, as in CI.
+target-version = "py312"

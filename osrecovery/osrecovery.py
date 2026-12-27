@@ -1,14 +1,23 @@
-"""OS Recovery: inspect Service Studio dialogs; dismiss only a confirmed save prompt (Keep Open).
+"""OS Recovery: inspect Service Studio dialogs; close only verified ones, with their own close (X).
 
     python osrecovery.py inspect
     python osrecovery.py keep-open --module MODULE [--apply]
+    python osrecovery.py skip-dependencies [--apply]
+    python osrecovery.py select-tab --module MODULE [--apply]
+    python osrecovery.py publish --module MODULE [--apply]     (only after a failed omlPublish)
+    python osrecovery.py publish-snapshot --module MODULE --out FILE
+    python osrecovery.py publish-check --snapshot FILE --uploader USER
 
-Prints one JSON object. Nothing is saved, discarded, published or typed; no mouse or keyboard input is sent.
+Prints one JSON object. Nothing is saved or discarded. Only select-tab and publish post input (a tab click, F5),
+to Studio's own window, without moving the cursor or focus.
+OCR text is returned only with --evidence.
 """
 
 import argparse
+import contextlib
 import ctypes
 import json
+import os
 import re
 import sys
 import tempfile
@@ -16,12 +25,37 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import approve
+import consent
+import mcp
+import publish
+import reconcile
+from publish import dialogs_of
+from publish_hook import fold
+
 PROCESS = "servicestudio.exe"
-# The only dialog seen and verified so far (Service Studio 11.55.102). Anything else is unknown.
+# Dialogs captured on Service Studio 11.55.102, each with X seen live: close prompts 'save' and 'upload' (never-saved
+# module) keep the module open; the dependency warning on open cancels, and the module then opens.
 SAVE_PROMPT = re.compile(
-    r"do\s*you\s*want\s*to\s*save\s*the\s*changes\s*to\s*the\s*'?\s*(?P<module>[\w ]+?)\s*'?\s*module\s*before\s*closing",
+    r"do\s*you\s*want\s*to\s*(?P<verb>save|upload)\s*the\s*changes\s*to\s*the\s*'?\s*(?P<module>[\w ]+?)\s*'?\s*module\s*before\s*closing",
     re.IGNORECASE,
 )
+
+# Window title each recognised dialog had in its capture; another title is not that dialog.
+TITLES = {
+    "save_prompt": "Service Studio",
+    "upload_prompt": "Service Studio",
+    "incompatible_dependencies": "Incompatible or missing dependencies found",
+}
+
+# Why each recognised dialog may be closed.
+REASONS = {
+    "save_prompt": "Save prompt on close; 'keep-open' changes nothing.",
+    "upload_prompt": "Upload prompt on close of a never-saved module; 'keep-open' changes nothing.",
+    "incompatible_dependencies": (
+        "Dependency warning on open; 'skip-dependencies' cancels it. Then refresh the references with the official MCP."
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -35,34 +69,30 @@ class Window:
     minimized: bool
 
 
-def fold(name: str) -> str:
-    """Module names as OCR can be trusted to read them: case, spaces and I / l / 1 are ambiguous."""
-    return re.sub(r"[\s]", "", name).lower().replace("i", "l").replace("1", "l")
-
-
 def classify(lines: list[str]) -> dict:
     text = " ".join(lines)
     match = SAVE_PROMPT.search(text)
     buttons = re.sub(r"[^a-z]", "", text.lower())
-    if match and "keepopen" in buttons and "dontsave" in buttons:
-        return {"dialogType": "save_prompt", "module": match["module"].strip(), "allowedActions": ["keep-open"]}
+    if match and "keepopen" in buttons:
+        verb, module = match["verb"].lower(), match["module"].strip()
+        if verb == "save" and "dontsave" in buttons:
+            return {"dialogType": "save_prompt", "module": module, "allowedActions": ["keep-open"]}
+        if verb == "upload" and "dontupload" in buttons:
+            return {"dialogType": "upload_prompt", "module": module, "allowedActions": ["keep-open"]}
+    if all(word in buttons for word in ("incompatibleormissingdependencies", "managedependencies", "cancel")):
+        return {"dialogType": "incompatible_dependencies", "module": None, "allowedActions": ["skip-dependencies"]}
     return {"dialogType": "unknown", "module": None, "allowedActions": []}
 
 
-def dialogs_of(windows: list[Window]) -> list[Window]:
-    # Owned windows smaller than any dialog are tooltips and popups.
-    return [w for w in windows if w.owner and w.width >= 200 and w.height >= 80]
-
-
 def inspect(ui) -> dict:
+    if not ui.accessible():
+        return {"status": "SESSION_UNAVAILABLE", "reason": "No access to the input desktop (locked session?)."}
     windows = ui.windows()
     mains = [w for w in windows if not w.owner]
     if not mains:
         return {"status": "SESSION_UNAVAILABLE", "reason": "No visible Service Studio window."}
     dialogs = dialogs_of(windows)
     if not dialogs:
-        if all(w.minimized for w in mains):
-            return {"status": "SESSION_UNAVAILABLE", "reason": "Service Studio is minimized."}
         return {"status": "NO_BLOCKER", "reason": "No dialog window. In-window overlays are not detected."}
     if len(dialogs) > 1:
         return {
@@ -71,39 +101,77 @@ def inspect(ui) -> dict:
             "windowIds": [w.hwnd for w in dialogs],
         }
     window = dialogs[0]
+    if ui.hung(window.hwnd):  # capture waits on the target's message loop
+        return {"status": "SESSION_UNAVAILABLE", "reason": "Service Studio is not responding; dialog not read."}
     lines = ui.read(window.hwnd)
     found = classify(lines)
-    result = {"windowId": window.hwnd, "evidence": lines, **found}
-    if found["dialogType"] == "save_prompt":
-        return {"status": "RECOVERABLE", "reason": "Unsaved-changes prompt; 'keep-open' changes nothing.", **result}
+    if window.title != TITLES.get(found["dialogType"]):
+        found = {"dialogType": "unknown", "module": None, "allowedActions": []}
+    result = {"windowId": window.hwnd, "processId": window.pid, "title": window.title, "evidence": lines, **found}
+    if found["allowedActions"]:
+        return {"status": "RECOVERABLE", "reason": REASONS[found["dialogType"]], **result}
     return {"status": "UNKNOWN_DIALOG", "reason": "Not a verified dialog. Ask the developer.", **result}
 
 
 def keep_open(ui, module: str, apply: bool, timeout: float = 5.0) -> dict:
-    """Dismiss the save prompt for `module`, leaving the module open and unsaved. Dry run unless `apply`."""
-    state = inspect(ui)
-    if state["status"] != "RECOVERABLE":
-        return {**state, "acted": False}
-    if fold(state["module"]) != fold(module):
-        return {**state, "status": "AMBIGUOUS_TARGET", "acted": False,
-                "reason": f"The prompt is for '{state['module']}', not '{module}'."}
-    if not apply:
-        return {**state, "acted": False, "reason": "Dry run. Add --apply to dismiss the prompt."}
-    # Re-read immediately before acting: the window or its content may have changed.
-    again = inspect(ui)
-    if (again["status"], again.get("windowId"), again.get("module")) != (
-        "RECOVERABLE", state["windowId"], state["module"]
-    ):
-        return {**again, "status": "AMBIGUOUS_TARGET", "acted": False, "reason": "The dialog changed; nothing done."}
-    ui.close(state["windowId"])
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if all(w.hwnd != state["windowId"] for w in ui.windows()):
-            after = inspect(ui)
-            return {"status": after["status"], "acted": True, "module": state["module"],
-                    "reason": "Prompt dismissed. Confirm with listOpenModules that the module is still open."}
-        time.sleep(0.2)
-    return {**state, "status": "UNKNOWN_DIALOG", "acted": True, "reason": "The prompt is still there. Do not retry."}
+    """Dismiss the close prompt for `module`, leaving it open and unsaved. Dry run unless `apply`."""
+    return dismiss(ui, "keep-open", module, apply, timeout)
+
+
+def skip_dependencies(ui, apply: bool, timeout: float = 5.0) -> dict:
+    """Cancel the dependency warning (it names no module). Dry run unless `apply`."""
+    return dismiss(ui, "skip-dependencies", None, apply, timeout)
+
+
+def dismiss(ui, action: str, module: str | None, apply: bool, timeout: float) -> dict:
+    """Close the one dialog that allows `action`.
+
+    `acted` says whether WM_CLOSE was posted, also when something failed afterwards.
+    """
+    posted = False
+    try:
+        state = inspect(ui)
+        if state["status"] != "RECOVERABLE":
+            return {**state, "acted": False}
+        if action not in state["allowedActions"]:
+            return {**state, "status": "AMBIGUOUS_TARGET", "acted": False,
+                    "reason": f"'{action}' is not allowed on this dialog."}
+        if module is not None and fold(state["module"]) != fold(module):
+            return {**state, "status": "AMBIGUOUS_TARGET", "acted": False,
+                    "reason": f"The prompt is for '{state['module']}', not '{module}'."}
+        if not apply:
+            return {**state, "acted": False, "reason": "Dry run. Add --apply to dismiss the dialog."}
+        # Re-read immediately before acting: the window or its content may have changed.
+        again = inspect(ui)
+        same = ("status", "windowId", "processId", "dialogType", "module")
+        if any(again.get(key) != state[key] for key in same):
+            return {**again, "status": "AMBIGUOUS_TARGET", "acted": False,
+                    "reason": "The dialog changed; nothing done."}
+        ui.close(state["windowId"])
+        posted = True
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if all(w.hwnd != state["windowId"] for w in ui.windows()):
+                return dismissed(inspect(ui), state["module"])
+            time.sleep(0.2)
+        return {**state, "status": "UNKNOWN_DIALOG", "allowedActions": [], "acted": True,
+                "reason": "The dialog is still there. Do not retry."}
+    except Exception as error:  # noqa: BLE001 (fail closed)
+        reason = f"{type(error).__name__}: {error}"
+        if posted:
+            reason = f"The close was sent, then checking failed ({reason}). Do not retry; ask the developer."
+        return {"status": "SESSION_UNAVAILABLE", "acted": posted, "reason": reason}
+
+
+def dismissed(after: dict, module: str | None) -> dict:
+    """Result of a close that worked. Whatever is up now is nested, so it cannot pass for this run's target."""
+    result = {"status": "NO_BLOCKER", "acted": True, "module": module,
+              "reason": "Dialog dismissed. Confirm with the official MCP before carrying on."}
+    if after["status"] != "NO_BLOCKER":
+        after.pop("evidence", None)
+        result.update(status="NOT_CLEAR", next=after,
+                      reason="Dialog dismissed, but Studio is not clear: see 'next', then run 'inspect'.")
+    return result
 
 
 class WindowsUi:
@@ -123,6 +191,28 @@ class WindowsUi:
         self.user32.GetWindow.restype = wintypes.HWND
         self.user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
         self.user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        self.user32.OpenInputDesktop.restype = wintypes.HANDLE
+        self.user32.OpenInputDesktop.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        self.user32.CloseDesktop.argtypes = [wintypes.HANDLE]
+        self.user32.IsHungAppWindow.argtypes = [wintypes.HWND]
+        self.user32.ChildWindowFromPointEx.restype = wintypes.HWND
+        self.user32.ChildWindowFromPointEx.argtypes = [wintypes.HWND, wintypes.POINT, wintypes.UINT]
+        self.user32.MapWindowPoints.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_void_p, wintypes.UINT]
+        self.user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                             ctypes.c_int, wintypes.UINT]
+        self.user32.GetWindowPlacement.argtypes = self.user32.SetWindowPlacement.argtypes = [
+            wintypes.HWND, ctypes.c_void_p]
+
+    def accessible(self) -> bool:
+        """False when the input desktop cannot be opened, as expected of a locked session (unverified live)."""
+        desktop = self.user32.OpenInputDesktop(0, False, 0x0001)  # DESKTOP_READOBJECTS
+        if not desktop:
+            return False
+        self.user32.CloseDesktop(desktop)
+        return True
+
+    def hung(self, hwnd: int) -> bool:
+        return bool(self.user32.IsHungAppWindow(hwnd))
 
     def _image(self, pid: int) -> str:
         handle = self.kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
@@ -140,13 +230,17 @@ class WindowsUi:
         found: list[Window] = []
         callback_type = ctypes.WINFUNCTYPE(self.wt.BOOL, self.wt.HWND, self.wt.LPARAM)
 
-        def visit(hwnd, _):
+        errors: list[Exception] = []
+
+        def add(hwnd):
             if not self.user32.IsWindowVisible(hwnd):
-                return True
+                owner = self.user32.GetWindow(hwnd, 4)  # a minimized owner hides its dialogs
+                if not (owner and self.user32.IsIconic(owner)):
+                    return
             pid = self.wt.DWORD()
             self.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
             if self._image(pid.value) != PROCESS:
-                return True
+                return
             rect = self.wt.RECT()
             self.user32.GetWindowRect(hwnd, ctypes.byref(rect))
             title = ctypes.create_unicode_buffer(512)
@@ -155,10 +249,49 @@ class WindowsUi:
                 hwnd=hwnd, pid=pid.value, owner=self.user32.GetWindow(hwnd, 4) or 0, title=title.value,
                 width=rect.right - rect.left, height=rect.bottom - rect.top,
                 minimized=bool(self.user32.IsIconic(hwnd))))
+
+        def visit(hwnd, _):
+            try:
+                add(hwnd)
+            except Exception as error:  # noqa: BLE001 (ctypes would swallow it)
+                errors.append(error)
+                return False
             return True
 
-        self.user32.EnumWindows(callback_type(visit), 0)
+        complete = self.user32.EnumWindows(callback_type(visit), 0)
+        if errors or not complete:  # a partial list could read as NO_BLOCKER
+            raise OSError(f"Window enumeration failed: {errors[0] if errors else ctypes.get_last_error()}")
         return found
+
+    @contextlib.contextmanager
+    def drawn(self, hwnd: int):
+        """A hidden or minimized window draws nothing: show it far off-screen, unactivated, then put it back."""
+        if self.user32.IsIconic(hwnd):
+            saved, moved = (ctypes.c_int * 11)(44), (ctypes.c_int * 11)(44)  # WINDOWPLACEMENT
+            self.user32.GetWindowPlacement(hwnd, saved)
+            ctypes.memmove(moved, saved, ctypes.sizeof(saved))
+            width, height = saved[9] - saved[7], saved[10] - saved[8]
+            moved[2] = 4  # SW_SHOWNOACTIVATE
+            moved[7], moved[8], moved[9], moved[10] = -20000, -20000, -20000 + width, -20000 + height
+            try:
+                self.user32.SetWindowPlacement(hwnd, moved)
+                time.sleep(2)
+                yield
+            finally:
+                saved[2] = 7  # SW_SHOWMINNOACTIVE
+                self.user32.SetWindowPlacement(hwnd, saved)
+        elif not self.user32.IsWindowVisible(hwnd):
+            rect = self.wt.RECT()
+            self.user32.GetWindowRect(hwnd, ctypes.byref(rect))
+            # no size, no z-order, no activation; show
+            try:
+                self.user32.SetWindowPos(hwnd, None, -20000, -20000, 0, 0, 0x0055)
+                time.sleep(2)
+                yield
+            finally:
+                self.user32.SetWindowPos(hwnd, None, rect.left, rect.top, 0, 0, 0x0095)  # back, hidden
+        else:
+            yield
 
     def _capture(self, hwnd: int):
         """PrintWindow with PW_RENDERFULLCONTENT: without it the dialog's web content comes back black."""
@@ -204,8 +337,47 @@ class WindowsUi:
 
         if not hasattr(self, "_ocr"):
             self._ocr = RapidOCR()
-        found, _ = self._ocr(self._capture(hwnd))
+        with self.drawn(hwnd):
+            image = self._capture(hwnd)
+        found, _ = self._ocr(image)
         return [label for _, label, confidence in found or [] if confidence >= 0.80]
+
+    def main_window(self) -> int:
+        return max((w for w in self.windows() if not w.owner), key=lambda w: w.width * w.height).hwnd
+
+    def main_text(self, hwnd: int) -> tuple[int, list[tuple[int, int, str]]]:
+        """(window height, [(x, y, label)]) read from the main window; nothing is written to disk."""
+        from rapidocr_onnxruntime import RapidOCR
+
+        if not hasattr(self, "_ocr"):
+            self._ocr = RapidOCR()
+        image = self._capture(hwnd)  # select_tab keeps the window drawn around this and the click
+        found, _ = self._ocr(image)
+        return image.shape[0], [
+            (int(sum(p[0] for p in box) / 4), int(sum(p[1] for p in box) / 4), label)
+            for box, label, confidence in found or [] if confidence >= 0.80
+        ]
+
+    def click(self, hwnd: int, x: int, y: int) -> None:
+        """Post a left click at window coordinates (x, y)."""
+        rect, point = self.wt.RECT(), self.wt.POINT()
+        self.user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        point.x, point.y = rect.left + x, rect.top + y
+        self.user32.ScreenToClient(hwnd, ctypes.byref(point))
+        for _ in range(8):
+            child = self.user32.ChildWindowFromPointEx(hwnd, point, 0x0001)  # skip invisible
+            if not child or child == hwnd:
+                break
+            self.user32.MapWindowPoints(hwnd, child, ctypes.byref(point), 1)
+            hwnd = child
+        where = (point.y << 16) | (point.x & 0xFFFF)
+        for message, down in ((0x0200, 0), (0x0201, 1), (0x0202, 0)):  # move, left down, left up
+            self.user32.PostMessageW(hwnd, message, down, where)
+
+    def key(self, hwnd: int, code: int) -> None:
+        """Post one key press; used for F5 (1-Click Publish) only."""
+        self.user32.PostMessageW(hwnd, 0x0100, code, 0x003F0001)
+        self.user32.PostMessageW(hwnd, 0x0101, code, 0xC03F0001)
 
     def close(self, hwnd: int) -> None:
         if not self.user32.PostMessageW(hwnd, 0x0010, 0, 0):  # WM_CLOSE, the dialog's own X
@@ -215,13 +387,43 @@ class WindowsUi:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="osrecovery", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("inspect", help="report the blocking dialog, if any (read-only)")
-    keep = commands.add_parser("keep-open", help="dismiss the save prompt and keep the module open")
+    look = commands.add_parser("inspect", help="report the blocking dialog, if any (read-only)")
+    keep = commands.add_parser(
+        "keep-open", help="dismiss the save prompt and keep the module open")
     keep.add_argument("--module", required=True, help="module the prompt must name")
     keep.add_argument("--apply", action="store_true", help="act; without it this is a dry run")
+    skip = commands.add_parser("skip-dependencies", help="cancel the dependency warning shown on open")
+    skip.add_argument("--apply", action="store_true", help="act; without it this is a dry run")
+    tab = commands.add_parser("select-tab", help="bring a module's tab to the front, e.g. to show its dialog")
+    send = commands.add_parser("publish", help="1-Click Publish, only after a failed omlPublish of the module")
+    for command in (tab, send):
+        command.add_argument("--module", required=True)
+        command.add_argument("--apply", action="store_true", help="act; without it this is a dry run")
+    send.add_argument("--snapshot", help="publish-snapshot file; needed when omlPublish gave no answer")
+    send.add_argument("--uploader", required=True, help="your user name in the version list")
+    send.add_argument("--token-file", help="approved session token; default: the nearest token.txt")
+    send.add_argument("--reader", help="path of the module reader")
+    allow = commands.add_parser("approve", help="allow an agent to connect, where a person or administrator declared it")
+    allow.add_argument("--client", required=True, help="client name the prompt must quote")
+    allow.add_argument("--apply", action="store_true", help="act; without it this is a dry run")
+    link = commands.add_parser("connect", help="request a token, allow it and save it, under the same rule")
+    link.add_argument("--client", required=True, help="client name to request the token as")
+    link.add_argument("--token-file", required=True, help="where to save the token")
+    link.add_argument("--apply", action="store_true", help="act; without it this is a dry run")
+    on = commands.add_parser("enable", help="ask the person, once, to let agents connect (admin prompt)")
+    on.add_argument("--reader", help="path of the module reader")
+    commands.add_parser("disable", help="remove that consent (admin prompt)")
+    for command in (look, keep, skip):
+        command.add_argument("--evidence", action="store_true", help="include the OCR text of the dialog")
+    reconcile.add_commands(commands)
     args = parser.parse_args(argv)
+    if args.command in reconcile.COMMANDS:  # reads the module reader only: no window, no lock
+        result = reconcile.run_command(args)
+        print(json.dumps(result))
+        return 0 if result["status"] in ("SNAPSHOT", "PUBLISHED") else 1
+    acted = {} if args.command == "inspect" else {"acted": False}
     if sys.platform != "win32":
-        print(json.dumps({"status": "SESSION_UNAVAILABLE", "reason": "Windows only."}))
+        print(json.dumps({"status": "SESSION_UNAVAILABLE", **acted, "reason": "Windows only."}))
         return 1
     import msvcrt
 
@@ -231,18 +433,51 @@ def main(argv=None) -> int:
         try:
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError:
-            print(json.dumps({"status": "SESSION_UNAVAILABLE", "reason": "Another osrecovery run holds the lock."}))
+            print(json.dumps({"status": "SESSION_UNAVAILABLE", **acted,
+                              "reason": "Another osrecovery run holds the lock."}))
             return 1
         try:
             ui = WindowsUi()
-            result = inspect(ui) if args.command == "inspect" else keep_open(ui, args.module, args.apply)
-        except Exception as error:  # fail closed, still as JSON
-            result = {"status": "SESSION_UNAVAILABLE", "reason": f"{type(error).__name__}: {error}"}
+            if args.command == "inspect":
+                result = inspect(ui)
+            elif args.command == "enable":
+                result = consent.enable(args.reader or os.environ.get(reconcile.READER_ENV))
+            elif args.command == "disable":
+                result = consent.disable()
+            elif args.command == "connect":
+                config = approve.machine_config()
+                if args.apply and (not config or approve.expired(config)):  # first use: ask the person
+                    consent.enable(os.environ.get(reconcile.READER_ENV) or config.get("Reader"))
+                result = approve.connect(ui, mcp.Studio.unapproved(), args.client, args.token_file, args.apply)
+                if result["status"] == "APPROVED":
+                    consent.announce(args.client, approve.machine_config().get("ApproveAccount", ""))
+            elif args.command == "approve":
+                result = approve.approve(ui, args.client, args.apply)
+                if result["status"] == "APPROVED":
+                    consent.announce(args.client, result["account"])
+            elif args.command == "select-tab":
+                result = publish.select_tab(ui, args.module, args.apply)
+            elif args.command == "publish":
+                reader = args.reader or os.environ.get(reconcile.READER_ENV)
+                if not reader:
+                    result = publish.refused(f"No module reader: pass --reader or set {reconcile.READER_ENV}.")
+                else:
+                    result = publish.publish(ui, args.module, args.apply, mcp.Studio(args.token_file), reader,
+                                             args.uploader, args.snapshot)
+            elif args.command == "skip-dependencies":
+                result = skip_dependencies(ui, args.apply)
+            else:
+                result = keep_open(ui, args.module, args.apply)
+        except Exception as error:  # noqa: BLE001 (fail closed, still as JSON)
+            # keep_open catches its own errors, so nothing was posted here.
+            result = {"status": "SESSION_UNAVAILABLE", **acted, "reason": f"{type(error).__name__}: {error}"}
         finally:
             lock.seek(0)
             msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+    if not getattr(args, "evidence", False):
+        result.pop("evidence", None)
     print(json.dumps(result))
-    return 0 if result["status"] in ("NO_BLOCKER", "RECOVERABLE") else 1
+    return 0 if result["status"] in ("NO_BLOCKER", "RECOVERABLE", "TAB_FOUND", "TAB_SELECTED", "READY", "APPROVED", "ENABLED", "DISABLED", "PUBLISHED") else 1
 
 
 if __name__ == "__main__":

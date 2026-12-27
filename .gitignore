@@ -89,6 +89,9 @@ osgraph/.github/
 .osgraph/
 token.txt
 
+# osrecovery publish snapshots carry a real module name and environment host.
+osrecovery/*.json
+
 # Editor / OS noise
 .DS_Store
 Thumbs.db

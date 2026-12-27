@@ -16,7 +16,7 @@ Three tools that make an AI agent useful against an **OutSystems 11** codebase
 | Folder | What it is |
 |---|---|
 | `osgraph/` | MCP server: deterministic dependency graph over a chosen scope; impact, path, layer violations, regex search inside action logic; built from `.oml` files |
-| `osrecovery/` | Windows CLI: inspects Service Studio dialogs; only action is Keep Open on a verified save prompt (`python -m unittest` in that folder) |
+| `osrecovery/` | Windows CLI: closes known Service Studio dialogs (save / upload prompt, dependency warning), selects a module tab, and publishes by F5 only after a recorded `omlPublish` failure (`python -m unittest` in that folder) |
 | `retired-code/` | Retired code, not built or tested: `osopener/` (module opener, replaced by the official Service Studio MCP) |
 | `outsystems-token-manager/` | Claude Code skill + hooks managing the human-approved Service Studio session token |
 

@@ -1,3 +1,3 @@
-numpy
-Pillow
-rapidocr-onnxruntime
+numpy==2.5.2
+Pillow==11.3.0
+rapidocr-onnxruntime==1.4.4
