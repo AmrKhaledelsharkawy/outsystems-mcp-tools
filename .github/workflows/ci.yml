@@ -1,7 +1,7 @@
 # Build and test gate for the published tree.
 #
-# What a fresh clone can prove, and nothing it cannot. Every package compiles on
-# every platform it supports; osgraph additionally runs its **published** test suite.
+# What a fresh clone can prove, and nothing it cannot: osgraph compiles and runs its
+# **published** test suite. Code under retired-code/ is not built or tested.
 #
 # osgraph's tests are split by fixture provenance (osgraph/tests/PROVENANCE.md): a
 # test reading a capture that carries real module/application/entity/screen names is
@@ -10,17 +10,11 @@
 # `npm run test:published` instead names its files explicitly in
 # osgraph/vitest.published.config.ts, so CI runs a known set and a missing file is an
 # error rather than a quietly shrinking suite. It needs no Service Studio, no
-# osopener, no session token and no network.
+# session token and no network.
 #
 # `npm run lint` is still not run here: it lints `src tests`, and most of `tests/` is
 # not in the clone.
-#
-# osopener has no published suite yet — its tests drive a live Windows GUI.
-#
-# The matrix is written out per package rather than as a cross product, because
-# osopener declares `"os": ["win32"]` (it drives Windows UI Automation) and `npm ci`
-# refuses to install it anywhere else with EBADPLATFORM. Windows-only is a fact about
-# osopener, not a gap in its coverage.
+
 name: ci
 
 on:
@@ -44,8 +38,6 @@ jobs:
           # platform Service Studio exists on and where the win32-only code paths run.
           - { package: osgraph, os: ubuntu-latest }
           - { package: osgraph, os: windows-latest }
-          # osopener is win32-only by declaration.
-          - { package: osopener, os: windows-latest }
     defaults:
       run:
         working-directory: ${{ matrix.package }}
@@ -62,7 +54,6 @@ jobs:
 
       - run: npm run build
 
-      # osgraph only: see the header. `test:published` re-runs the build, which is
+      # See the header. `test:published` re-runs the build, which is
       # cheap and keeps the script usable on its own from a fresh clone.
       - run: npm run test:published
-        if: matrix.package == 'osgraph'

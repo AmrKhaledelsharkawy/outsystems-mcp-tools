@@ -17,7 +17,7 @@
 
 Use the official tool schemas and the session's reported contract; these are not drop-in replacements for every OS Opener argument or UI behavior. Finish pending reads before closing a module and respect unsaved-change prompts. Verify your workflow before removing the legacy MCP entry from your client configuration.
 
-OSGraph no longer depends on OS Opener: it builds from local `.oml` files. [Token Manager](../outsystems-token-manager/) remains available independently.
+OSGraph no longer depends on OS Opener: it builds from local `.oml` files. [Token Manager](../../outsystems-token-manager/) remains available independently.
 
 ## Legacy reference
 
@@ -26,9 +26,9 @@ The rest of this document describes the preserved Windows UI Automation server a
 > **Windows only.** osopener drives Win32 UI Automation. It refuses to start on any
 > other platform.
 
-> **osopener is standalone.** It needs nothing from [osgraph](../osgraph/), and osgraph no
-> longer needs it (osgraph builds from `.oml` files, [ADR-0018](../osgraph/docs/adr/0018-graphs-are-built-from-module-files.md)).
-> osopener does require [outsystems-token-manager](../outsystems-token-manager/) for its session
+> **osopener is standalone.** It needs nothing from [osgraph](../../osgraph/), and osgraph no
+> longer needs it (osgraph builds from `.oml` files, [ADR-0018](../../osgraph/docs/adr/0018-graphs-are-built-from-module-files.md)).
+> osopener does require [outsystems-token-manager](../../outsystems-token-manager/) for its session
 > token (see [Configuration](#configuration)).
 
 ---
@@ -179,7 +179,7 @@ approving a session is a human act.
 Its first stderr line names the file it read. A `TOKEN_EXPIRED` means *that
 workspace's* token needs re-approving.
 
-Because osopener cannot create a token, **[outsystems-token-manager](../outsystems-token-manager/INSTALL.md)
+Because osopener cannot create a token, **[outsystems-token-manager](../../outsystems-token-manager/INSTALL.md)
 is a hard requirement** for every `listApps`-backed tool (`listOpenModules`,
 `openModule`, `closeModule`). Without it nothing writes `token.txt` and only
 `focusStudio` works.
@@ -242,7 +242,7 @@ change to selectors or timings as needing a check against a real Service Studio.
 
 ## License
 
-MIT — see the [LICENSE](../LICENSE) at the repository root.
+MIT — see the [LICENSE](../../LICENSE) at the repository root.
 
 ## Studio UI lock (2026-11-26)
 

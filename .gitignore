@@ -7,15 +7,15 @@ node_modules/
 # root on purpose — a bare `scopes/` would also swallow osgraph/src/scopes/,
 # which is source code.
 osgraph/scopes/
-# osopener's tests: an allowlist like osgraph's below. Only files over synthetic
+# Retired osopener's tests: an allowlist like osgraph's below. Only files over synthetic
 # names are re-admitted; everything else under tests/ stays local.
-osopener/tests/*
-!osopener/tests/openModule.source.test.ts
-!osopener/tests/closeModule.modified.test.ts
-!osopener/tests/servicestudio.current-api.test.ts
-osopener/docs/
-osopener/screenshots/
-osopener/tracks/
+retired-code/osopener/tests/*
+!retired-code/osopener/tests/openModule.source.test.ts
+!retired-code/osopener/tests/closeModule.modified.test.ts
+!retired-code/osopener/tests/servicestudio.current-api.test.ts
+retired-code/osopener/docs/
+retired-code/osopener/screenshots/
+retired-code/osopener/tracks/
 *.oml
 
 # osgraph's tests are split by FIXTURE PROVENANCE, not by convenience: a test that

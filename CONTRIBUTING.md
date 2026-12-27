@@ -13,7 +13,7 @@ guessing which one is right.
 | Folder | What it is |
 |---|---|
 | `osgraph/` | MCP server: deterministic dependency graph over a chosen scope, built from `.oml` files |
-| `osopener/` | MCP server: opens/closes modules in a running Service Studio (Windows-only) |
+| `retired-code/` | Retired code, not built or tested (`osopener/`) |
 | `outsystems-token-manager/` | Claude Code skill + hooks for the Service Studio session token |
 
 The published tree is **`src/` plus per-folder READMEs plus the token-manager
@@ -29,25 +29,23 @@ new genuinely should be public, add it to the repository tree deliberately and
 ### Architecture decisions you must not undo
 
 - **osgraph builds from module files** (`osgraph import-oml`, ADR-0018). It needs no Service Studio,
-  session token or osopener; those are independent tools. The files themselves come from outside
+  session token; the token manager is an independent tool. The files themselves come from outside
   osgraph.
 - **Design-time and read-only.** Nothing here touches a running OutSystems app,
   its database or its runtime.
 - **OutSystems 11 only** (Service Studio 11.55.x, Traditional Web / Reactive). Not
-  ODC. osopener drives a live GUI and is therefore version-sensitive by nature.
+  ODC.
 
 ### Scope rule for the current M0–M4 backlog
 
 Every source change in the backlog lives under **`osgraph/`**. Don't modify
-`osopener/`, `outsystems-token-manager/` or repository-root files unless the
-ticket asks for it. If an osopener export turns out to be insufficient, record it
-as an external blocker in a comment rather than widening the change.
-
+`retired-code/`, `outsystems-token-manager/` or repository-root files unless the
+ticket asks for it.
 ---
 
 ## 2. Tests, lint and build
 
-Run these from the package you changed (`osgraph/` or `osopener/`):
+Run these from `osgraph/`:
 
 ```bash
 npm run build   # tsc — this is what CI gates
@@ -56,7 +54,7 @@ npm run lint    # eslint src tests
 ```
 
 CI (`.github/workflows/ci.yml`) runs `npm ci && npm run build` only — `osgraph` on
-ubuntu-latest and windows-latest, `osopener` on windows-latest, Node 20. It does
+ubuntu-latest and windows-latest, Node 20. It does
 not run tests yet (see issue #2). Any dependency you add must install cleanly on
 **both** the ubuntu and windows legs; a native module that cannot is a decision to
 document, not a CI leg to quietly break.
@@ -68,9 +66,7 @@ document, not a CI leg to quietly break.
 reality. Before you tick an acceptance criterion or write an "implementation
 evidence" claim, verify against a **live, user-opened Service Studio module** when
 Studio and that module are available. If they aren't, say so and leave the ticket
-**unverified** rather than closed. This matters most for `osopener`: a green unit
-test says nothing about whether the UI path still works on the installed Service
-Studio build.
+**unverified** rather than closed.
 
 ---
 

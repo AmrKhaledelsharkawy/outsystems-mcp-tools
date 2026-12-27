@@ -16,19 +16,17 @@ Three tools that make an AI agent useful against an **OutSystems 11** codebase
 | Folder | What it is |
 |---|---|
 | `osgraph/` | MCP server: deterministic dependency graph over a chosen scope; impact, path, layer violations, regex search inside action logic; built from `.oml` files |
-| `osopener/` | MCP server: opens/closes modules in a running Service Studio via Windows UI Automation (win32-only by declaration) |
+| `retired-code/` | Retired code, not built or tested: `osopener/` (module opener, replaced by the official Service Studio MCP) |
 | `outsystems-token-manager/` | Claude Code skill + hooks managing the human-approved Service Studio session token |
 
 ### Architecture facts that are not negotiable
 
 - **osgraph builds from module files.** `osgraph import-oml` renders each `.oml` through a user-supplied
   reader executable and stores raw captures; the extractor and flow parser do the rest (ADR-0018). It
-  opens no module and reads no token. osopener and the token manager are independent tools; neither is
-  needed by osgraph. Getting the `.oml` files is a separate step outside osgraph.
+  opens no module and reads no token. The token manager is an independent tool, not needed by osgraph.
+  Getting the `.oml` files is a separate step outside osgraph.
 - **Design-time only, read-only against Service Studio.** Nothing here touches a
-  running OutSystems app, its database or its runtime. osopener's only mutation is
-  opening and closing tabs, and it refuses to close a module with unsaved changes. osgraph only
-  reads files.
+  running OutSystems app, its database or its runtime. osgraph only reads files.
 - **The published tree is `src/` + per-folder READMEs + the token-manager
   installer.** Test suites, scope files, `docs/` (including ADRs), UI-Automation
   dumps, screenshots and `.probe/` scripts are **git-ignored on purpose**: they
@@ -39,20 +37,19 @@ Three tools that make an AI agent useful against an **OutSystems 11** codebase
 ### Source-scope rule for the current backlog
 
 Every source change in the M0–M4 backlog lives under **`osgraph/`**. Do not modify
-`osopener/`, `outsystems-token-manager/`, or repository-root files unless the
-ticket explicitly asks for it. If an osopener export proves insufficient, record
-it as an external blocker in an issue comment rather than widening the change.
+`retired-code/`, `outsystems-token-manager/`, or repository-root files unless the
+ticket explicitly asks for it.
 
 ### Testing and checks
 
 | Command | Where | Notes |
 |---|---|---|
-| `npm run build` | `osgraph/`, `osopener/` | `tsc`; this is what CI gates |
-| `npm test` | `osgraph/`, `osopener/` | `npm run build && vitest run`; suites are local-only (git-ignored) |
-| `npm run lint` | `osgraph/`, `osopener/` | `eslint src tests` |
+| `npm run build` | `osgraph/` | `tsc`; this is what CI gates |
+| `npm test` | `osgraph/` | `npm run build && vitest run`; suites are local-only (git-ignored) |
+| `npm run lint` | `osgraph/` | `eslint src tests` |
 
 CI (`.github/workflows/ci.yml`) runs `npm ci && npm run build` only, for `osgraph`
-on {ubuntu-latest, windows-latest} and `osopener` on windows-latest, at Node 20.
+on {ubuntu-latest, windows-latest}, at Node 20.
 It does not run tests yet — see issue **#2**. Any storage or native dependency you
 add must install cleanly on **both** the ubuntu and windows legs.
 
@@ -64,9 +61,7 @@ catch a mismatch between those assumptions and reality. Before marking an
 acceptance-criteria bullet done, or writing an "implementation evidence" claim,
 test against a **live, user-opened Service Studio module** when Studio and that
 module are available. If they are not, say so explicitly and treat the ticket as
-**unverified** rather than closed. This applies with extra force to `osopener`,
-which drives a live GUI: a green unit test says nothing about whether the UI path
-still works on the installed build.
+**unverified** rather than closed.
 
 ---
 

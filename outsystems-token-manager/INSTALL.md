@@ -11,7 +11,7 @@ prints the token into a transcript.
 Works with any MCP server named `servicestudio` (the in-process MCP server that
 ships inside OutSystems Service Studio 11).
 
-> **[osopener](../osopener/) requires this package.** It never calls `createSessionToken` —
+> **[osopener](../retired-code/osopener/) (retired) requires this package.** It never calls `createSessionToken` —
 > it only ever *reads* `token.txt`, because approving a session is a human act. So without the
 > token manager installed there is nothing to create that file, and every Service Studio read
 > fails. Install this **first**. ([osgraph](../osgraph/) no longer reads Service Studio; it builds
