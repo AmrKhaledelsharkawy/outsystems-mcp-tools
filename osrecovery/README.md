@@ -4,27 +4,133 @@ A small Windows-only companion for the official OutSystems Service Studio 11 MCP
 dialogs, and publishes through the Studio window when the MCP publish has failed. A command-line tool, not an MCP
 server.
 
-## Setup
+## Before you start
 
-Windows, Python 3.12, then `pip install -r requirements.txt`. Guidance for agents: [AGENT.md](AGENT.md).
+| You need | Why |
+|---|---|
+| Windows, with UAC on (the default) | the consent is taken behind the admin prompt |
+| Python 3.12 | runs the tool |
+| Service Studio 11, signed in, with **Edit > MCP Server** started | the official MCP |
+| The module reader | says who is signed in and lists published versions; needed for `enable`, `connect`, `approve` and `publish`. It is a separate program, not part of this repository |
+| An administrator password (or an admin account) | once, to give consent |
 
-## Use
+The dialog commands (`inspect`, `keep-open`, `skip-dependencies`, `select-tab`) need neither the reader nor consent.
 
-    python osrecovery.py inspect
-    python osrecovery.py keep-open --module Demo_UI           # dry run
-    python osrecovery.py keep-open --module Demo_UI --apply
-    python osrecovery.py skip-dependencies [--apply]          # dependency warning shown on open
-    python osrecovery.py select-tab --module Demo_UI --apply  # Studio shows a tab's dialog only when it is in front
-    python osrecovery.py publish --module Demo_UI --uploader dev.one --apply   # only after a failed omlPublish
-    python osrecovery.py publish-snapshot --module Demo_UI --out $env:TEMP\before.json
-    python osrecovery.py publish-check --snapshot $env:TEMP\before.json --uploader dev.one
+## Install
 
-A snapshot names a real module and environment: keep it outside the repository (PowerShell paths above).
+```powershell
+git clone https://github.com/AmrKhaledelsharkawy/outsystems-mcp-tools
+```
 
-Every command that acts is a dry run without `--apply`.
+```powershell
+cd outsystems-mcp-tools\osrecovery
+```
 
-**Nothing needs Studio in front; it works minimized.** A dialog that a minimized Studio hides is drawn off-screen to
-be read, then hidden again; for `select-tab` the window is drawn off-screen and minimized again.
+```powershell
+pip install -r requirements.txt
+```
+
+```powershell
+python osrecovery.py inspect
+```
+
+`NO_BLOCKER` means it sees Studio and nothing is blocking it. Every command below is run from this folder.
+
+Then tell the tool where the module reader is (open a new window afterwards):
+
+```powershell
+setx OSRECOVERY_READER "C:\path\to\reader.exe"
+```
+
+## Consent: let agents connect
+
+Without consent, a person clicks **Allow** in Studio for every new agent session. Consent lets this tool click it.
+
+**What you are agreeing to.** For 30 days, agents on this computer can:
+
+1. connect to Service Studio without asking you again;
+2. read and change the modules you have open;
+3. publish under your name, when Studio's MCP publish permission is on. The "only after a failed publish" rule of
+   this tool does not limit that permission.
+
+Do not consent on a shared computer, or for an environment whose owner has not agreed to agent access.
+
+**Give it.** From a normal window, **not** "Run as administrator", with Studio signed in:
+
+```powershell
+python osrecovery.py enable
+```
+
+1. Windows asks for administrator approval. It names **Python**, because the tool is not a packaged, signed app.
+2. A window shows the account, the environment and the three points above. **Cancel** is preselected.
+3. Click **I approve**. The command prints `ENABLED` with the expiry date.
+
+`connect --apply` raises the same window by itself the first time, and again after it expires.
+
+**What is saved.** `HKLM\SOFTWARE\OSRecovery`: the account, the environment, the module reader path and the expiry.
+It applies only while Studio is signed in as that account and environment. Every automatic approval shows a notice
+and is logged in `%LOCALAPPDATA%\osrecovery\approvals.log`.
+
+**Remove it** (asks for administrator approval again):
+
+```powershell
+python osrecovery.py disable
+```
+
+**What protects it, and what does not.** The consent window runs as administrator, so ordinary programs cannot click
+it, and the tool refuses when UAC would not stop for a person. But the files it runs are yours to edit, so any program
+running as you could change them before your next `enable`. Sessions already approved stay valid after `disable`:
+close Service Studio to end them.
+
+### Unattended server
+
+Nobody is there to answer a window, so an administrator declares the account once, with no expiry. Use a Studio
+account that is **read-only on the platform**: the tool checks which account is signed in, not what it may do.
+
+```powershell
+reg add HKLM\SOFTWARE\OSRecovery /v ApproveAccount /d <read-only user>
+reg add HKLM\SOFTWARE\OSRecovery /v ApproveEnvironment /d <host>
+reg add HKLM\SOFTWARE\OSRecovery /v Reader /d <path of the module reader>
+```
+
+The server still needs a logged-on, unlocked Windows session running Studio.
+
+## Connect an agent
+
+```powershell
+New-Item -ItemType Directory -Force C:\osgraph
+```
+
+```powershell
+python osrecovery.py connect --client "my agent" --token-file C:\osgraph\token.txt --apply
+```
+
+It requests a session token, clicks **Allow** on that request and writes the token to the file without printing it
+(`APPROVED`). Keep that file private and out of git. Without consent it refuses before requesting anything.
+
+`approve --client "<name>" --apply` only clicks **Allow**, for a request another program already made. The prompt must
+quote that name; the name is self-reported, so it does not prove who is asking.
+
+If Studio's MCP server is not on port 41820 (the MCP Server dialog shows the port), set the address first:
+
+```powershell
+$env:OSRECOVERY_MCP_URL = "http://127.0.0.1:41821/mcp"
+```
+
+## Dialogs
+
+```powershell
+python osrecovery.py inspect
+python osrecovery.py keep-open --module Demo_UI --apply
+python osrecovery.py skip-dependencies --apply
+python osrecovery.py select-tab --module Demo_UI --apply
+```
+
+Every command that acts is a dry run without `--apply`. Studio shows a tab's dialog only when that tab is in front,
+hence `select-tab`.
+
+**Studio does not need to be in front; minimized works.** A dialog that a minimized Studio hides is drawn off-screen
+to be read, then hidden again; for `select-tab` the window is drawn off-screen and minimized again.
 
 | Dialog | Command | Effect |
 |---|---|---|
@@ -33,35 +139,18 @@ be read, then hidden again; for `select-tab` the window is drawn off-screen and 
 
 Each closes the dialog with its own X. A dialog is recognised only when both its text and its window title match.
 
-### Approve an agent on an unattended server
+## Publish through Studio
 
-`approve --client "<name>" --apply` clicks **Allow** on Studio's "connect" prompt. An approved agent can read and
-modify what Studio has open. It needs either the consent below, or a server set up by an administrator, whose Studio
-account should be **read-only on the platform**.
-An administrator declares it once; nothing on the command line can:
+A fallback for when the official `omlPublish` fails. Set it up once: add the hook below to Claude Code, and list the
+environments where it may publish:
 
-    reg add HKLM\SOFTWARE\OSRecovery /v ApproveAccount /d <read-only user>
-    reg add HKLM\SOFTWARE\OSRecovery /v ApproveEnvironment /d <host>
-    reg add HKLM\SOFTWARE\OSRecovery /v Reader /d <path of the module reader>
+```powershell
+setx OSRECOVERY_ENVIRONMENTS "dev.example.com"
+```
 
-It refuses unless Studio is signed in as that account and environment, and the single dialog quotes that client
-name (self-reported, so not proof of who asks). It cannot check the account's rights.
-
-`connect --client "<name>" --token-file <path> --apply` does both steps under the same rules: it requests the token,
-allows that request and saves the token to the file without printing it. Elsewhere it refuses before requesting.
-
-### Consent on your own machine
-
-    python osrecovery.py enable --reader <path>    # once; Windows admin prompt, then the consent window
-    python osrecovery.py disable                   # remove it
-
-`enable` (also raised by the first `connect --apply`) lets agents connect for the signed-in account and environment
-for 30 days. The window says what that means: agents can connect without asking, read and change open modules, and
-publish if Studio's MCP publish permission is on. It runs elevated, so non-elevated programs cannot click it, and it
-refuses where UAC would not stop for a person. Each automatic approval shows a notice and is logged in
-`%LOCALAPPDATA%\osrecovery\approvals.log`. Limit: the elevated window runs files that programs running as you can edit.
-
-### Publish through Studio
+```powershell
+python osrecovery.py publish --module Demo_UI --uploader dev.one --apply
+```
 
 `publish` posts F5 to Studio's main window and reads nothing from the screen. It acts only when **all** of these hold:
 
@@ -86,8 +175,8 @@ The hook, for Claude Code (`settings.json`); call `omlPublish` with the module *
 
 ## Output
 
-Every run prints one JSON object. Exit code 0 for `NO_BLOCKER`, `RECOVERABLE`, `SNAPSHOT` and `PUBLISHED`,
-otherwise 1 (a wrong command line is argparse's own message and exit code 2).
+Every run prints one JSON object. Exit code 0 for `NO_BLOCKER`, `RECOVERABLE`, `TAB_FOUND`, `TAB_SELECTED`,
+`READY`, `APPROVED`, `ENABLED`, `DISABLED`, `SNAPSHOT` and `PUBLISHED`, otherwise 1 (a wrong command line is argparse's own message and exit code 2).
 
 ### Dialog commands
 
@@ -98,7 +187,7 @@ otherwise 1 (a wrong command line is argparse's own message and exit code 2).
 | `UNKNOWN_DIALOG` | a dialog with no allowed action, or it stayed after `keep-open` | ask the developer; do not retry |
 | `NOT_CLEAR` | `keep-open` dismissed the prompt, but something else is up (`next`) | read `next`, run `inspect` |
 | `AMBIGUOUS_TARGET` | several dialogs, another module, or it changed | ask the developer |
-| `SESSION_UNAVAILABLE` | no visible Studio, a minimized window, not responding, locked, lock held or an error | stop |
+| `SESSION_UNAVAILABLE` | no Studio, not responding, locked, lock held, MCP server off or an error | stop |
 
 | Field | When |
 |---|---|
@@ -135,7 +224,13 @@ user in another session looks identical).
 | `UNKNOWN_DIALOG` | answer the dialog yourself; `--evidence` shows the text read |
 | `SESSION_UNAVAILABLE`, lock held | another run is active; wait for it to end |
 | `SESSION_UNAVAILABLE`, `ModuleNotFoundError` | `pip install -r requirements.txt` |
-| `SESSION_UNAVAILABLE`, minimized | restore Service Studio |
+| `SESSION_UNAVAILABLE`, MCP server did not answer | start it (Edit > MCP Server); check the port |
+| `REFUSED`, nobody has allowed this here | run `enable` |
+| `REFUSED`, not signed in as the declared account | sign Studio in with that account, or `enable` again |
+| `REFUSED`, consent has expired | run `enable` |
+| `enable` refuses to run as administrator | use a normal window |
+| `enable` shows nothing | the Windows prompt may be waiting on the taskbar |
+| `AMBIGUOUS_TARGET` from `connect` | another dialog is up; run `inspect` |
 | `SESSION_UNAVAILABLE`, not responding or locked | wait, or unlock, then `inspect` |
 | `UNKNOWN` from a publish command | check the version history in Service Center or Service Studio |
 

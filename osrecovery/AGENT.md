@@ -45,8 +45,8 @@ editing and dependencies stay with the official servicestudio MCP. Commands and 
 > `python osrecovery.py inspect` and follow AGENT.md. Ask me on Manage Dependencies or any dialog that is not
 > `RECOVERABLE`. Do not publish.
 
-## Connecting on a server
+## Connecting
 
 On a server an administrator set up, or a laptop whose owner approved the consent window: run `connect --client "<name>" --token-file <path> --apply` and
-read the token from that file. If it refuses, stop and tell a person. Never answer that window, and never set or change the values under
-`HKLM\SOFTWARE\OSRecovery`, and never click or approve the prompt by any other means.
+read the token from that file. If it refuses, stop and tell a person. Never answer the consent window, never set or change the values under
+`HKLM\SOFTWARE\OSRecovery`, and never click the prompt by any other means.
