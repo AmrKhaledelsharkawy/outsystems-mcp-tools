@@ -1,6 +1,8 @@
 // Refreshes a scope's graph with only the modules published since the last successful run.
-// Read-only on Service Studio. Run: node sync.mjs --config <sync.config.json> [--dry-run] [--since <date>]
+// Read-only on Service Studio and the environment. Run: node sync.mjs --config <sync.config.json> [--dry-run] [--since <date>]
 // --since restarts from that date: everything published after it is refreshed again.
+// The environment is the one in environment.txt (the dashboard's picker), else `environment` in the config.
+// The config's environment owns models, graphDir and state.json; any other gets its own, suffixed by its name.
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -17,17 +19,23 @@ const HOME = dirname(configPath);
 const path = (value) => resolve(HOME, value);
 
 const READER = path(config.reader);
-const MODELS = path(config.models);
-const GRAPH_DIR = path(config.graphDir);
+const PICKED = join(HOME, "environment.txt");
+const DEFAULT_ENV = String(config.environment ?? "").toLowerCase();
+const HOST = (existsSync(PICKED) && readFileSync(PICKED, "utf8").trim().toLowerCase()) || DEFAULT_ENV;
+const OTHER = HOST !== DEFAULT_ENV;
+if (OTHER && !/^[a-z0-9.-]+$/.test(HOST)) throw new Error("environment.txt must hold one host name");
+const SUFFIX = OTHER ? `-${HOST.split(".")[0]}` : "";
+const MODELS = path(config.models) + SUFFIX;
+const GRAPH_DIR = path(config.graphDir) + SUFFIX;
 const SCOPES = path(config.scopesDir);
 const SCOPE = config.scope;
 const SKIP = config.skip ? new RegExp(config.skip) : null;
 const UNSCOPED = config.reportUnscoped ? new RegExp(config.reportUnscoped) : null;
 const STUDIO_PORT = config.studioPort ?? 48720;
-const MCP_PORT = config.mcpPort ?? 41820;
+const ADDON_KEY = String(config.addonKeyFile ?? "").replace(/%([^%]+)%/g, (_, name) => process.env[name] ?? "");
 const CLI = join(here, "..", "dist", "cli.js");
 const PULL = join(HOME, "pull");
-const STATE = join(HOME, "state.json");
+const STATE = join(HOME, `state${SUFFIX}.json`);
 const LOCK = join(HOME, "sync.lock");
 const LOG = join(HOME, "sync.log");
 const RUNS = join(HOME, "runs.jsonl"); // one record per run, read by the dashboard
@@ -94,32 +102,42 @@ const filesNamed = (dir, match, depth = 0) =>
 const omlByModule = (dir) => new Map(filesNamed(dir, (n) => n.endsWith(".oml")).map((f) => [basename(f, ".oml"), f]));
 
 /**
- * Pulling needs a Service Studio session token, and Studio raises an Approve dialog when the reader has
- * none. Opt-in: with `tokenDirs` and `readerTokenCache` configured, a token already approved for one of
- * those folders (any `token.txt` under them, newest first) is handed to the reader. Never logged.
+ * The add-on inside Service Studio, called with the key it writes for this Windows user. It lists and
+ * downloads for any environment Studio is signed in to, so no Studio session token is involved.
+ * The key is never logged.
  */
-async function useApprovedToken() {
-  const dirs = (config.tokenDirs ?? []).map(path).filter((d) => existsSync(d));
-  if (!dirs.length || !config.readerTokenCache) return true; // not configured: the reader asks by itself
-  const cache = path(config.readerTokenCache.replace(/%([^%]+)%/g, (_, name) => process.env[name] ?? ""));
+async function withAddon(work) {
+  const headers = { Authorization: `Bearer ${readFileSync(ADDON_KEY, "utf8").trim()}` };
   const client = new Client({ name: "osgraph-sync", version: "1" });
-  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${MCP_PORT}/mcp`)));
-  try {
-    const found = dirs
-      .flatMap((d) => filesNamed(d, (n) => n === "token.txt"))
-      .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
-    for (const file of [...(existsSync(cache) ? [cache] : []), ...found]) {
-      const token = readFileSync(file, "utf8").trim();
-      // Studio throws on a token it does not accept: move on to the next candidate.
-      const res = await client.callTool({ name: "listOpenModules", arguments: { sessionToken: token } }).catch(() => null);
-      if (!res || res.isError || /session token/i.test(res.content?.[0]?.text?.slice(0, 200) ?? "")) continue;
-      mkdirSync(dirname(cache), { recursive: true });
-      writeFileSync(cache, token);
-      return true;
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${STUDIO_PORT}/mcp`), { requestInit: { headers } }));
+  const call = async (name, args) => {
+    const res = await client.callTool({ name, arguments: args }, undefined, { timeout: 180_000 });
+    const text = res.content?.[0]?.text ?? "";
+    let answer;
+    try {
+      answer = JSON.parse(text);
+    } catch {
+      throw new Error(`${name}: ${text.slice(0, 500)}`);
     }
-    return false;
+    if (res.isError || !answer.Result) throw new Error(`${name}: ${text.slice(0, 500)}`);
+    const host = String(answer.Environment?.Host ?? "").toLowerCase();
+    if (args.host && host !== args.host) throw new Error(`${name} answered for ${host || "no environment"}, not ${args.host}`);
+    return { ...answer.Result, host };
+  };
+  try {
+    return await work(call);
   } finally {
     await client.close();
+  }
+}
+
+/** Downloads the published .oml of `modules` from `host` into `dir`. */
+async function download(call, host, modules, dir) {
+  rmSync(dir, { recursive: true, force: true });
+  let answer = await call("downloadModules", { host, modules: modules.join(","), version: "published", outputDir: dir });
+  while (answer.Status === "Downloading") {
+    await new Promise((done) => setTimeout(done, 10_000));
+    answer = await call("downloadModules", { host, job: answer.Job ?? answer.JobId });
   }
 }
 
@@ -142,37 +160,57 @@ function initialState() {
 
 async function sync() {
   if (!(await studioReady())) return skip("Service Studio is not running with the reader's add-on");
-  const fresh = process.argv.includes("--since") || !existsSync(STATE);
-  const state = fresh ? initialState() : JSON.parse(readFileSync(STATE, "utf8"));
+  if (!HOST) throw new Error("set `environment` in the config: the host the graph is built from");
+  if (!ADDON_KEY) throw new Error("set `addonKeyFile` in the config: the key file the reader's add-on writes");
+  await withAddon((call) => refresh(call));
+}
+
+async function refresh(call) {
+  record.environment = HOST;
+  const scope = JSON.parse(readFileSync(join(SCOPES, `${SCOPE}.json`), "utf8"));
+  const inScope = new Set((Array.isArray(scope) ? scope : scope.modules).map((m) => m.name ?? m));
+  // An environment picked for the first time has no files yet: every module of the scope it has is pulled.
+  const full = OTHER && !existsSync(STATE);
+  mkdirSync(MODELS, { recursive: true });
+  const fresh = !full && (process.argv.includes("--since") || !existsSync(STATE));
+  const started = new Date().toISOString();
+  const state = full
+    ? { baseline: started, lastCheck: started, done: {} }
+    : fresh
+      ? initialState()
+      : JSON.parse(readFileSync(STATE, "utf8"));
   if (fresh) {
     log(`starting from ${state.lastCheck}`);
     // Saved before anything is pulled: a failed run must not take the newer files' dates as its start.
     if (!DRY) writeFileSync(STATE, JSON.stringify(state, null, 2));
   }
-  const started = new Date().toISOString();
   const since = new Date(Date.parse(state.lastCheck) - 86_400_000).toISOString().slice(0, 10);
-  const feed = JSON.parse(run(READER, ["studio", "changes", "--since", since]));
-  if (feed.returned !== feed.total) throw new Error(`change list cut: ${feed.returned} of ${feed.total}`);
-  // A graph is built from one environment. Without `environment` in the config, the first one seen is kept.
-  const expected = String(config.environment || state.environment || feed.environment || "").toLowerCase();
-  const elsewhere = (env) => String(env ?? "").toLowerCase() !== expected;
-  const otherEnvironment = (env) =>
-    skip(`Service Studio is connected to ${env || "an unknown environment"}, not ${expected}: nothing is synced`);
-  if (elsewhere(feed.environment)) return otherEnvironment(feed.environment);
-  if (expected) state.environment = expected;
+  const listed = await call("listChanges", { host: HOST, since });
+  const { Items, Total, Returned } = listed.Changes;
+  if (Returned !== Total) throw new Error(`change list cut: ${Returned} of ${Total}`);
+  state.environment = HOST;
+  const feed = Items.map((c) => ({ module: c.Name, application: c.ApplicationName, at: c.UploadDate }));
 
-  const scope = JSON.parse(readFileSync(join(SCOPES, `${SCOPE}.json`), "utf8"));
-  const inScope = new Set((Array.isArray(scope) ? scope : scope.modules).map((m) => m.name ?? m));
   const latest = new Map();
-  for (const c of feed.changes) {
+  for (const c of feed) {
     if (!latest.has(c.module) || Date.parse(c.at) > Date.parse(latest.get(c.module).at)) latest.set(c.module, c);
   }
-  const changed = [...latest.values()].filter(
+  let changed = [...latest.values()].filter(
     (c) => inScope.has(c.module) && !SKIP?.test(c.module) && Date.parse(c.at) > Date.parse(state.done[c.module] ?? state.baseline)
   );
   const unscoped = [...latest.values()].filter(
     (c) => !inScope.has(c.module) && UNSCOPED?.test(c.module) && Date.parse(c.at) > Date.parse(state.lastCheck)
   );
+  if (full) {
+    const there = await call("listModules", { host: HOST });
+    const rows = there.Items ?? [];
+    changed = rows
+      .map((m) => m.Name)
+      .filter((name) => inScope.has(name) && !SKIP?.test(name))
+      .map((name) => ({ module: name, application: "", at: latest.get(name)?.at ?? started }));
+    if (!changed.length) throw new Error(`no module of the scope is in ${HOST}`);
+    log(`first run for ${HOST}: pulling all ${changed.length} modules of the scope it has`);
+  }
   record.modules = changed.map((c) => ({ name: c.module, application: c.application, at: c.at }));
   if (unscoped.length) record.unscoped = unscoped.map((c) => c.module);
   if (unscoped.length) log(`note: not in scope: ${unscoped.map((c) => c.module).join(", ")}`);
@@ -183,23 +221,14 @@ async function sync() {
   }
 
   if (changed.length) {
-    // No accepted token: skip rather than raise a dialog while someone is working; retried next run.
-    if (!(await useApprovedToken())) return skip(`${changed.length} changed, but no token.txt is accepted by Studio`);
-    log(`pulling ${changed.length}: ${names}`);
-    rmSync(PULL, { recursive: true, force: true });
-    mkdirSync(PULL, { recursive: true });
-    const apps = [...new Set(changed.map((c) => c.application))].join(",");
-    run(READER, ["studio", "pull", "--app", apps, "--version", "published", "--out", PULL]);
-    // Studio may have been logged in elsewhere while the pull ran: ask again before keeping any file.
-    const after = JSON.parse(run(READER, ["studio", "changes", "--since", started.slice(0, 10)])).environment;
-    if (elsewhere(after)) {
-      rmSync(PULL, { recursive: true, force: true });
-      return otherEnvironment(after);
-    }
+    log(`pulling ${changed.length} from ${HOST}: ${names}`);
+    await download(call, HOST, changed.map((c) => c.module), PULL);
     const pulled = omlByModule(PULL);
     const current = omlByModule(MODELS);
     for (const c of changed) {
       const from = pulled.get(c.module);
+      // A first run takes what the environment can give (extensions have no .oml); a refresh needs every file.
+      if (!from && full) continue;
       if (!from) throw new Error(`the pull returned no file for ${c.module}`);
       const to = current.get(c.module) ?? join(MODELS, `${c.module}.oml`);
       copyFileSync(from, to);

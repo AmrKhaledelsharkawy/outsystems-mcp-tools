@@ -108,6 +108,22 @@ class Log(unittest.TestCase):
         self.assertEqual([len(r.error) for r in parser.runs], [5000])
 
 
+class Environments(unittest.TestCase):
+    def test_pick_moves_state_and_graph(self):
+        with tempfile.TemporaryDirectory() as home:
+            config = d.Config(os.path.join(home, "c.json"), home,
+                              {"environment": "Dev.example.com", "environments": ["dev.example.com", "qa.example.com"],
+                               "graphDir": "graph", "scope": "s"})
+            self.assertEqual(config.environments, ["dev.example.com", "qa.example.com"])
+            self.assertEqual((config.picked, config.graph, config.state_file),
+                             ("dev.example.com", os.path.join(home, "graph", "s"), os.path.join(home, "state.json")))
+            config.pick("qa.example.com")
+            self.assertEqual((config.picked, config.graph, config.state_file),
+                             ("qa.example.com", os.path.join(home, "graph-qa", "s"), os.path.join(home, "state-qa.json")))
+            config.pick("dev.example.com")
+            self.assertFalse(os.path.exists(os.path.join(home, "environment.txt")))
+
+
 class Files(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

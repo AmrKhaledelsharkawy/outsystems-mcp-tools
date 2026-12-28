@@ -119,7 +119,7 @@ cleaner, but it buys nothing and spends robustness where a rebuild is most expen
   2026-10-31** (discovery §15), against a model that predicted 2402 s / 3.14× — right to 1.4%. Call
   count is unchanged at 778; this is not a "fewer calls" change. Supporting measurements: 3.35× at
   the client over 8 real reads, and 2.91× end-to-end on a single 126-element module. Small modules
-  (`E ≤ 5`) land at 2.4–2.8×, large ones at 3.5–3.7×; the `MOD_DEMO_Portal_CW` outlier the model
+  (`E ≤ 5`) land at 2.4–2.8×, large ones at 3.5–3.7×; the `APP_DEMO_Portal_CW` outlier the model
   distrusted turned out to be the **best** performer at 3.74×, confirming it is a genuinely
   expensive module export rather than a measurement artefact.
 - **The ceiling is ≈3.3×, not 4×**, and the reason is measured: per-call latency rises from ≈7.9 s

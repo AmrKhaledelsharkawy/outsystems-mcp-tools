@@ -27,14 +27,14 @@ function codeOf(fn: () => unknown): string | undefined {
 describe("ScopeStore (ADR-0005)", () => {
   it("round-trips a scope through a missing directory, keeping user order and deduping", () => {
     const dir = join(tmp(), "nested", "scopes");
-    const entry = defineScope(dir, { name: "demoportal", modules: ["demoportal", "MOD_B_CW", "demoportal", " MOD_A_BL "] });
+    const entry = defineScope(dir, { name: "demoportal", modules: ["demoportal", "APP_B_CW", "demoportal", " APP_A_BL "] });
     expect(entry).toEqual({
       name: "demoportal",
-      modules: ["demoportal", "MOD_B_CW", "MOD_A_BL"],
+      modules: ["demoportal", "APP_B_CW", "APP_A_BL"],
       path: join(dir, "demoportal.json")
     });
     expect(readFileSync(entry.path, "utf8")).toBe(
-      `{\n  "modules": [\n    "demoportal",\n    "MOD_B_CW",\n    "MOD_A_BL"\n  ],\n  "name": "demoportal"\n}\n`
+      `{\n  "modules": [\n    "demoportal",\n    "APP_B_CW",\n    "APP_A_BL"\n  ],\n  "name": "demoportal"\n}\n`
     );
     expect(readScope(dir, "demoportal")).toEqual(entry);
     expect(existsSync(`${entry.path}.tmp-${process.pid}`)).toBe(false);

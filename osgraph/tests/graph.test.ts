@@ -50,24 +50,24 @@ const e = (source: string, target: string, relation: "references" | "calls" | "e
 /** UI module whose screen embeds a CW block (flow-qualified ref) and calls a BL action (flow-less ref). */
 function uiModule(): ExtractedModule {
   return {
-    module: "MOD_A_UI",
+    module: "APP_A_UI",
     nodes: [
-      { id: "osgraph://MOD_A_UI/Screen/Main/Home", label: "Home", kind: "Screen", module: "MOD_A_UI", uiFlow: "Main" },
-      ext("osgraph://MOD_B_CW/Block/Patterns/Card", "Block", "MOD_B_CW", "Card"),
-      ext("osgraph://MOD_C_BL/ServerAction/BL_Do", "ServerAction", "MOD_C_BL", "BL_Do"),
+      { id: "osgraph://APP_A_UI/Screen/Main/Home", label: "Home", kind: "Screen", module: "APP_A_UI", uiFlow: "Main" },
+      ext("osgraph://APP_B_CW/Block/Patterns/Card", "Block", "APP_B_CW", "Card"),
+      ext("osgraph://APP_C_BL/ServerAction/BL_Do", "ServerAction", "APP_C_BL", "BL_Do"),
       // flow-less external block ref (dependency-comment form `Module/Name`)
-      ext("osgraph://MOD_B_CW/Block/Footer", "Block", "MOD_B_CW", "Footer"),
-      ext("osgraph://MOD_B_CW/Block/Header", "Block", "MOD_B_CW", "Header"),
+      ext("osgraph://APP_B_CW/Block/Footer", "Block", "APP_B_CW", "Footer"),
+      ext("osgraph://APP_B_CW/Block/Header", "Block", "APP_B_CW", "Header"),
       { id: "osgraph://external/opaque*key", label: "opaque*key", kind: "Entity", external: true, globalKey: "opaque*key" }
     ],
     edges: [
-      e("osgraph://MOD_A_UI/Screen/Main/Home", "osgraph://MOD_B_CW/Block/Patterns/Card", "embeds"),
-      e("osgraph://MOD_A_UI/Screen/Main/Home", "osgraph://MOD_C_BL/ServerAction/BL_Do", "calls"),
-      e("osgraph://MOD_A_UI/Screen/Main/Home", "osgraph://MOD_B_CW/Block/Footer", "embeds"),
-      e("osgraph://MOD_A_UI/Screen/Main/Home", "osgraph://MOD_B_CW/Block/Header", "embeds"),
-      e("osgraph://MOD_A_UI/Screen/Main/Home", "osgraph://MOD_A_UI/Role/Admin", "requires_role"),
+      e("osgraph://APP_A_UI/Screen/Main/Home", "osgraph://APP_B_CW/Block/Patterns/Card", "embeds"),
+      e("osgraph://APP_A_UI/Screen/Main/Home", "osgraph://APP_C_BL/ServerAction/BL_Do", "calls"),
+      e("osgraph://APP_A_UI/Screen/Main/Home", "osgraph://APP_B_CW/Block/Footer", "embeds"),
+      e("osgraph://APP_A_UI/Screen/Main/Home", "osgraph://APP_B_CW/Block/Header", "embeds"),
+      e("osgraph://APP_A_UI/Screen/Main/Home", "osgraph://APP_A_UI/Role/Admin", "requires_role"),
       {
-        ...e("osgraph://MOD_A_UI/Screen/Main/Home", "osgraph://external/opaque*key", "references"),
+        ...e("osgraph://APP_A_UI/Screen/Main/Home", "osgraph://external/opaque*key", "references"),
         confidence: "AMBIGUOUS",
         confidenceScore: 0.5
       }
@@ -78,12 +78,12 @@ function uiModule(): ExtractedModule {
 
 function cwModule(): ExtractedModule {
   return {
-    module: "MOD_B_CW",
+    module: "APP_B_CW",
     nodes: [
-      { id: "osgraph://MOD_B_CW/Block/Patterns/Card", label: "Card", kind: "Block", module: "MOD_B_CW", uiFlow: "Patterns" },
-      { id: "osgraph://MOD_B_CW/Block/Layout/Footer", label: "Footer", kind: "Block", module: "MOD_B_CW", uiFlow: "Layout" },
-      { id: "osgraph://MOD_B_CW/Block/Layout/Header", label: "Header", kind: "Block", module: "MOD_B_CW", uiFlow: "Layout" },
-      { id: "osgraph://MOD_B_CW/Block/Alt/Header", label: "Header", kind: "Block", module: "MOD_B_CW", uiFlow: "Alt" }
+      { id: "osgraph://APP_B_CW/Block/Patterns/Card", label: "Card", kind: "Block", module: "APP_B_CW", uiFlow: "Patterns" },
+      { id: "osgraph://APP_B_CW/Block/Layout/Footer", label: "Footer", kind: "Block", module: "APP_B_CW", uiFlow: "Layout" },
+      { id: "osgraph://APP_B_CW/Block/Layout/Header", label: "Header", kind: "Block", module: "APP_B_CW", uiFlow: "Layout" },
+      { id: "osgraph://APP_B_CW/Block/Alt/Header", label: "Header", kind: "Block", module: "APP_B_CW", uiFlow: "Alt" }
     ],
     edges: [],
     skipped: []
@@ -109,8 +109,8 @@ describe("buildSnapshot", () => {
       expect(typeof l.confidence_score).toBe("number");
       expect(typeof l.source_file).toBe("string");
     }
-    expect(byId("osgraph://MOD_A_UI/Screen/Main/Home")).toMatchObject({
-      source_file: "MOD_A_UI/Screen/Main/Home",
+    expect(byId("osgraph://APP_A_UI/Screen/Main/Home")).toMatchObject({
+      source_file: "APP_A_UI/Screen/Main/Home",
       kind: "Screen",
       uiFlow: "Main"
     });
@@ -122,29 +122,29 @@ describe("buildSnapshot", () => {
   });
 
   it("scope merge: an external node is replaced by the real node when its module is in scope", () => {
-    const card = byId("osgraph://MOD_B_CW/Block/Patterns/Card");
+    const card = byId("osgraph://APP_B_CW/Block/Patterns/Card");
     expect(card).toBeDefined();
     expect(card?.external).toBeUndefined();
-    expect(snapshot.nodes.filter((n) => n.id === "osgraph://MOD_B_CW/Block/Patterns/Card").length).toBe(1);
+    expect(snapshot.nodes.filter((n) => n.id === "osgraph://APP_B_CW/Block/Patterns/Card").length).toBe(1);
   });
 
   it("scope merge: a flow-less external Screen/Block ref resolves by name to the unique in-scope node", () => {
-    expect(byId("osgraph://MOD_B_CW/Block/Footer")).toBeUndefined();
+    expect(byId("osgraph://APP_B_CW/Block/Footer")).toBeUndefined();
     expect(
-      snapshot.links.find((l) => l.source === "osgraph://MOD_A_UI/Screen/Main/Home" && l.target === "osgraph://MOD_B_CW/Block/Layout/Footer")
+      snapshot.links.find((l) => l.source === "osgraph://APP_A_UI/Screen/Main/Home" && l.target === "osgraph://APP_B_CW/Block/Layout/Footer")
     ).toMatchObject({ relation: "embeds", confidence: "EXTRACTED" });
   });
 
   it("scope merge: a duplicate flow-less ref drops the edge and records DUPLICATE_NAME_UNRESOLVABLE", () => {
     expect(snapshot.links.find((l) => l.target.includes("/Header"))).toBeUndefined();
     expect(snapshot.graph.osgraph.skipped).toContainEqual({
-      module: "MOD_A_UI",
+      module: "APP_A_UI",
       kind: "Block",
       name: "Header",
       reason: "DUPLICATE_NAME_UNRESOLVABLE"
     });
     expect(snapshot.graph.osgraph.skipped).toContainEqual({
-      module: "MOD_A_UI",
+      module: "APP_A_UI",
       kind: "Block",
       name: "Accordion",
       reason: "DUPLICATE_NAME_UNRESOLVABLE"
@@ -152,29 +152,29 @@ describe("buildSnapshot", () => {
   });
 
   it("keeps out-of-scope externals, counts opaque targets, adds role placeholders", () => {
-    expect(byId("osgraph://MOD_C_BL/ServerAction/BL_Do")).toMatchObject({ external: true, module: "MOD_C_BL" });
+    expect(byId("osgraph://APP_C_BL/ServerAction/BL_Do")).toMatchObject({ external: true, module: "APP_C_BL" });
     expect(byId("osgraph://external/opaque*key")).toMatchObject({ external: true, globalKey: "opaque*key" });
     expect(snapshot.graph.osgraph.unresolvedExternalCount).toBe(1);
-    expect(byId("osgraph://MOD_A_UI/Role/Admin")).toMatchObject({ kind: "Role", module: "MOD_A_UI", label: "Admin" });
-    expect(byId("osgraph://MOD_A_UI/Role/Admin")?.external).toBeUndefined();
+    expect(byId("osgraph://APP_A_UI/Role/Admin")).toMatchObject({ kind: "Role", module: "APP_A_UI", label: "Admin" });
+    expect(byId("osgraph://APP_A_UI/Role/Admin")?.external).toBeUndefined();
   });
 
   it("adds module nodes with layers and module→module references edges", () => {
-    expect(byId("osgraph://MOD_A_UI")).toMatchObject({ kind: "module", layer: "UI", label: "MOD_A_UI", source_file: "MOD_A_UI" });
-    expect(byId("osgraph://MOD_B_CW")).toMatchObject({ kind: "module", layer: "CW" });
-    expect(byId("osgraph://MOD_C_BL")).toMatchObject({ kind: "module", layer: "BL" });
-    const moduleLinks = snapshot.links.filter((l) => l.source === "osgraph://MOD_A_UI").map((l) => l.target);
-    expect(moduleLinks).toEqual(["osgraph://MOD_B_CW", "osgraph://MOD_C_BL"]);
-    expect(snapshot.links.filter((l) => l.source === "osgraph://MOD_A_UI" && l.target === "osgraph://MOD_B_CW").length).toBe(1);
+    expect(byId("osgraph://APP_A_UI")).toMatchObject({ kind: "module", layer: "UI", label: "APP_A_UI", source_file: "APP_A_UI" });
+    expect(byId("osgraph://APP_B_CW")).toMatchObject({ kind: "module", layer: "CW" });
+    expect(byId("osgraph://APP_C_BL")).toMatchObject({ kind: "module", layer: "BL" });
+    const moduleLinks = snapshot.links.filter((l) => l.source === "osgraph://APP_A_UI").map((l) => l.target);
+    expect(moduleLinks).toEqual(["osgraph://APP_B_CW", "osgraph://APP_C_BL"]);
+    expect(snapshot.links.filter((l) => l.source === "osgraph://APP_A_UI" && l.target === "osgraph://APP_B_CW").length).toBe(1);
     expect(snapshot.graph.osgraph.unknownModuleCount).toBe(0);
   });
 
   it("fills osgraph metadata and meta.rebuiltAt", () => {
     expect(snapshot.graph.osgraph.scope).toBe("demo");
-    expect(snapshot.graph.osgraph.modules).toEqual(["MOD_A_UI", "MOD_B_CW"]);
+    expect(snapshot.graph.osgraph.modules).toEqual(["APP_A_UI", "APP_B_CW"]);
     expect(snapshot.graph.osgraph.perModule).toEqual([
-      { module: "MOD_A_UI", layer: "UI", nodeCount: 2, edgeCount: 5, skippedCount: 2 },
-      { module: "MOD_B_CW", layer: "CW", nodeCount: 4, edgeCount: 0, skippedCount: 0 }
+      { module: "APP_A_UI", layer: "UI", nodeCount: 2, edgeCount: 5, skippedCount: 2 },
+      { module: "APP_B_CW", layer: "CW", nodeCount: 4, edgeCount: 0, skippedCount: 0 }
     ]);
     expect(meta).toEqual({ rebuiltAt: "2026-10-30T10:00:00.000Z", scope: "demo", skippedCount: 2 });
     expect(JSON.stringify(snapshot)).not.toContain("rebuiltAt");
@@ -227,7 +227,7 @@ describe("writeSnapshot / readSnapshot", () => {
     expect(existsSync(path)).toBe(true);
     expect(readdirSync(dir).filter((f) => f.includes(".tmp-"))).toEqual([]);
     expect(readdirSync(dir).sort()).toEqual(["graph.json", "meta.json"]);
-    expect(readSnapshot(path).graph.osgraph.modules).toEqual(["MOD_A_UI", "MOD_B_CW"]);
+    expect(readSnapshot(path).graph.osgraph.modules).toEqual(["APP_A_UI", "APP_B_CW"]);
   });
 
   it("graphCompleteness comes from meta.json; missing snapshot → {0, null}", () => {
@@ -286,16 +286,16 @@ describe("writeSnapshot / readSnapshot", () => {
 });
 
 describe("ADR-0009: skipped targets, placeholders, counts", () => {
-  const home = "osgraph://MOD_A_UI/Screen/Main/Home";
-  const skippedBlock = "osgraph://MOD_A_UI/Block/Main/Broken";
-  const unreadScreen = "osgraph://MOD_A_UI/Screen/Main/Unread";
+  const home = "osgraph://APP_A_UI/Screen/Main/Home";
+  const skippedBlock = "osgraph://APP_A_UI/Block/Main/Broken";
+  const unreadScreen = "osgraph://APP_A_UI/Screen/Main/Unread";
   const mod = (): ExtractedModule => ({
-    module: "MOD_A_UI",
-    nodes: [{ id: home, label: "Home", kind: "Screen", module: "MOD_A_UI", uiFlow: "Main" }],
+    module: "APP_A_UI",
+    nodes: [{ id: home, label: "Home", kind: "Screen", module: "APP_A_UI", uiFlow: "Main" }],
     edges: [
       e(home, skippedBlock, "embeds"),
       e(home, unreadScreen, "references"),
-      e(home, "osgraph://MOD_A_UI/Role/Admin", "requires_role")
+      e(home, "osgraph://APP_A_UI/Role/Admin", "requires_role")
     ],
     skipped: [{ kind: "Block", name: "Broken", reason: "PARSE_ERROR" }]
   });
@@ -313,7 +313,7 @@ describe("ADR-0009: skipped targets, placeholders, counts", () => {
     expect(snapshot.nodes.find((n) => n.id === unreadScreen)).toMatchObject({
       placeholder: true,
       kind: "Screen",
-      module: "MOD_A_UI",
+      module: "APP_A_UI",
       uiFlow: "Main",
       label: "Unread"
     });
@@ -321,7 +321,7 @@ describe("ADR-0009: skipped targets, placeholders, counts", () => {
     expect(snapshot.graph.osgraph.placeholderCount).toBe(1);
     expect(result.placeholderCount).toBe(1);
     // Role placeholders are allowed by ADR-0006 and are not tagged/counted
-    expect(snapshot.nodes.find((n) => n.id === "osgraph://MOD_A_UI/Role/Admin")?.placeholder).toBeUndefined();
+    expect(snapshot.nodes.find((n) => n.id === "osgraph://APP_A_UI/Role/Admin")?.placeholder).toBeUndefined();
     // Home + Role/Admin (role placeholders stay in nodeCount, ADR-0006); the tagged placeholder is excluded
     expect(snapshot.graph.osgraph.perModule[0].nodeCount).toBe(2);
   });
@@ -344,63 +344,63 @@ describe("ADR-0009: skipped targets, placeholders, counts", () => {
 
 /**
  * Final-audit MAJOR-1 (2026-10-30): Studio's dependency comment carries the CONSUMER's local name for
- * an imported UI flow (`MOD_DEMO_Profile_CW/MainFlow3/Profile_CW` for a block that lives in the
+ * an imported UI flow (`APP_DEMO_Profile_CW/MainFlow3/Profile_CW` for a block that lives in the
  * producer's `MainFlow`), and sometimes a historical element name. Live, 29 in-scope nodes stayed
  * `external` with 43 edges pointing at them, and every counter read 0.
  */
 describe("buildSnapshot — in-scope refs with a consumer-local flow name (final-audit MAJOR-1)", () => {
   const consumer: ExtractedModule = {
-    module: "MOD_A_UI",
+    module: "APP_A_UI",
     nodes: [
-      { id: "osgraph://MOD_A_UI/Screen/Main/Profile", label: "Profile", kind: "Screen", module: "MOD_A_UI", uiFlow: "Main" },
+      { id: "osgraph://APP_A_UI/Screen/Main/Profile", label: "Profile", kind: "Screen", module: "APP_A_UI", uiFlow: "Main" },
       // comment flow `MainFlow3` ≠ producer flow `MainFlow`
-      ext("osgraph://MOD_B_CW/Block/MainFlow3/Profile_CW", "Block", "MOD_B_CW", "Profile_CW"),
+      ext("osgraph://APP_B_CW/Block/MainFlow3/Profile_CW", "Block", "APP_B_CW", "Profile_CW"),
       // name exists twice in the producer → cannot pick one
-      ext("osgraph://MOD_B_CW/Block/MainFlow9/Header", "Block", "MOD_B_CW", "Header"),
+      ext("osgraph://APP_B_CW/Block/MainFlow9/Header", "Block", "APP_B_CW", "Header"),
       // historical names: nothing in the producer carries them
-      ext("osgraph://MOD_B_CW/Block/MainFlow4/OldBlock", "Block", "MOD_B_CW", "OldBlock"),
-      ext("osgraph://MOD_B_CW/Structure/ST_RetiredStruct", "Structure", "MOD_B_CW", "ST_RetiredStruct"),
+      ext("osgraph://APP_B_CW/Block/MainFlow4/OldBlock", "Block", "APP_B_CW", "OldBlock"),
+      ext("osgraph://APP_B_CW/Structure/ST_RetiredStruct", "Structure", "APP_B_CW", "ST_RetiredStruct"),
       // declared dependency only (no edge) on a historical name
-      ext("osgraph://MOD_B_CW/Entity/Lkp_RetiredType", "Entity", "MOD_B_CW", "Lkp_RetiredType"),
+      ext("osgraph://APP_B_CW/Entity/Lkp_RetiredType", "Entity", "APP_B_CW", "Lkp_RetiredType"),
       // out-of-scope module: untouched, stays external with its comment id
-      ext("osgraph://MOD_Z_CW/Block/MainFlow7/Elsewhere", "Block", "MOD_Z_CW", "Elsewhere")
+      ext("osgraph://APP_Z_CW/Block/MainFlow7/Elsewhere", "Block", "APP_Z_CW", "Elsewhere")
     ],
     edges: [
-      e("osgraph://MOD_A_UI/Screen/Main/Profile", "osgraph://MOD_B_CW/Block/MainFlow3/Profile_CW", "embeds"),
-      e("osgraph://MOD_A_UI/Screen/Main/Profile", "osgraph://MOD_B_CW/Block/MainFlow9/Header", "embeds"),
-      e("osgraph://MOD_A_UI/Screen/Main/Profile", "osgraph://MOD_B_CW/Block/MainFlow4/OldBlock", "embeds"),
-      e("osgraph://MOD_A_UI/Screen/Main/Profile", "osgraph://MOD_B_CW/Structure/ST_RetiredStruct", "references"),
-      e("osgraph://MOD_A_UI/Screen/Main/Profile", "osgraph://MOD_Z_CW/Block/MainFlow7/Elsewhere", "embeds")
+      e("osgraph://APP_A_UI/Screen/Main/Profile", "osgraph://APP_B_CW/Block/MainFlow3/Profile_CW", "embeds"),
+      e("osgraph://APP_A_UI/Screen/Main/Profile", "osgraph://APP_B_CW/Block/MainFlow9/Header", "embeds"),
+      e("osgraph://APP_A_UI/Screen/Main/Profile", "osgraph://APP_B_CW/Block/MainFlow4/OldBlock", "embeds"),
+      e("osgraph://APP_A_UI/Screen/Main/Profile", "osgraph://APP_B_CW/Structure/ST_RetiredStruct", "references"),
+      e("osgraph://APP_A_UI/Screen/Main/Profile", "osgraph://APP_Z_CW/Block/MainFlow7/Elsewhere", "embeds")
     ],
     skipped: []
   };
   const producer: ExtractedModule = {
-    module: "MOD_B_CW",
+    module: "APP_B_CW",
     nodes: [
-      { id: "osgraph://MOD_B_CW/Block/MainFlow/Profile_CW", label: "Profile_CW", kind: "Block", module: "MOD_B_CW", uiFlow: "MainFlow" },
-      { id: "osgraph://MOD_B_CW/Block/Layout/Header", label: "Header", kind: "Block", module: "MOD_B_CW", uiFlow: "Layout" },
-      { id: "osgraph://MOD_B_CW/Block/Alt/Header", label: "Header", kind: "Block", module: "MOD_B_CW", uiFlow: "Alt" },
-      { id: "osgraph://MOD_B_CW/Structure/ST_Password", label: "ST_Password", kind: "Structure", module: "MOD_B_CW" }
+      { id: "osgraph://APP_B_CW/Block/MainFlow/Profile_CW", label: "Profile_CW", kind: "Block", module: "APP_B_CW", uiFlow: "MainFlow" },
+      { id: "osgraph://APP_B_CW/Block/Layout/Header", label: "Header", kind: "Block", module: "APP_B_CW", uiFlow: "Layout" },
+      { id: "osgraph://APP_B_CW/Block/Alt/Header", label: "Header", kind: "Block", module: "APP_B_CW", uiFlow: "Alt" },
+      { id: "osgraph://APP_B_CW/Structure/ST_Password", label: "ST_Password", kind: "Structure", module: "APP_B_CW" }
     ],
     edges: [],
     skipped: []
   };
   const { snapshot } = buildSnapshot({ scopeName: "demo", modules: [consumer, producer], layerAssign, now });
   const byId = (id: string) => snapshot.nodes.find((n) => n.id === id);
-  const from = "osgraph://MOD_A_UI/Screen/Main/Profile";
+  const from = "osgraph://APP_A_UI/Screen/Main/Profile";
 
   it("resolves the consumer-local flow to the producer's real node by unique name", () => {
-    expect(byId("osgraph://MOD_B_CW/Block/MainFlow3/Profile_CW")).toBeUndefined();
+    expect(byId("osgraph://APP_B_CW/Block/MainFlow3/Profile_CW")).toBeUndefined();
     expect(snapshot.links).toContainEqual(
-      expect.objectContaining({ source: from, target: "osgraph://MOD_B_CW/Block/MainFlow/Profile_CW", relation: "embeds" })
+      expect.objectContaining({ source: from, target: "osgraph://APP_B_CW/Block/MainFlow/Profile_CW", relation: "embeds" })
     );
   });
 
   it("a duplicate name is skipped and counted, never attached to an arbitrary duplicate", () => {
     expect(snapshot.links.some((l) => l.source === from && l.target.endsWith("/Header"))).toBe(false);
-    expect(byId("osgraph://MOD_B_CW/Block/MainFlow9/Header")).toBeUndefined();
+    expect(byId("osgraph://APP_B_CW/Block/MainFlow9/Header")).toBeUndefined();
     expect(snapshot.graph.osgraph.skipped).toContainEqual({
-      module: "MOD_A_UI",
+      module: "APP_A_UI",
       kind: "Block",
       name: "Header",
       reason: "DUPLICATE_NAME_UNRESOLVABLE"
@@ -409,12 +409,12 @@ describe("buildSnapshot — in-scope refs with a consumer-local flow name (final
 
   it("a historical name in an in-scope module becomes a counted placeholder, not an external", () => {
     for (const id of [
-      "osgraph://MOD_B_CW/Block/MainFlow4/OldBlock",
-      "osgraph://MOD_B_CW/Structure/ST_RetiredStruct",
-      "osgraph://MOD_B_CW/Entity/Lkp_RetiredType"
+      "osgraph://APP_B_CW/Block/MainFlow4/OldBlock",
+      "osgraph://APP_B_CW/Structure/ST_RetiredStruct",
+      "osgraph://APP_B_CW/Entity/Lkp_RetiredType"
     ]) {
       const node = byId(id);
-      expect(node).toMatchObject({ placeholder: true, module: "MOD_B_CW" });
+      expect(node).toMatchObject({ placeholder: true, module: "APP_B_CW" });
       expect(node?.external).toBeUndefined();
     }
     expect(snapshot.graph.osgraph.placeholderCount).toBe(3);
@@ -426,7 +426,7 @@ describe("buildSnapshot — in-scope refs with a consumer-local flow name (final
   });
 
   it("out-of-scope refs are untouched", () => {
-    expect(byId("osgraph://MOD_Z_CW/Block/MainFlow7/Elsewhere")).toMatchObject({ external: true, module: "MOD_Z_CW" });
+    expect(byId("osgraph://APP_Z_CW/Block/MainFlow7/Elsewhere")).toMatchObject({ external: true, module: "APP_Z_CW" });
   });
 });
 
@@ -436,61 +436,61 @@ describe("buildSnapshot — in-scope refs with a consumer-local flow name (final
  */
 describe("buildSnapshot — consumer-side clash renames (Name2) (ADR-0008 Amendment 3)", () => {
   const consumer: ExtractedModule = {
-    module: "MOD_A_UI",
+    module: "APP_A_UI",
     nodes: [
-      { id: "osgraph://MOD_A_UI/Screen/Main/Home", label: "Home", kind: "Screen", module: "MOD_A_UI", uiFlow: "Main" },
-      ext("osgraph://MOD_B_CW/Entity/Size2", "Entity", "MOD_B_CW", "Size2"),
-      ext("osgraph://MOD_B_CW/Block/MainFlow3/Card2", "Block", "MOD_B_CW", "Card2"),
-      ext("osgraph://MOD_B_CW/Block/MainFlow3/Header2", "Block", "MOD_B_CW", "Header2"),
-      ext("osgraph://MOD_B_CW/Structure/ST_Main2", "Structure", "MOD_B_CW", "ST_Main2"),
-      ext("osgraph://MOD_B_CW/Entity/Exact", "Entity", "MOD_B_CW", "Exact")
+      { id: "osgraph://APP_A_UI/Screen/Main/Home", label: "Home", kind: "Screen", module: "APP_A_UI", uiFlow: "Main" },
+      ext("osgraph://APP_B_CW/Entity/Size2", "Entity", "APP_B_CW", "Size2"),
+      ext("osgraph://APP_B_CW/Block/MainFlow3/Card2", "Block", "APP_B_CW", "Card2"),
+      ext("osgraph://APP_B_CW/Block/MainFlow3/Header2", "Block", "APP_B_CW", "Header2"),
+      ext("osgraph://APP_B_CW/Structure/ST_Main2", "Structure", "APP_B_CW", "ST_Main2"),
+      ext("osgraph://APP_B_CW/Entity/Exact", "Entity", "APP_B_CW", "Exact")
     ],
     edges: [
-      e("osgraph://MOD_A_UI/Screen/Main/Home", "osgraph://MOD_B_CW/Entity/Size2", "references"),
-      e("osgraph://MOD_A_UI/Screen/Main/Home", "osgraph://MOD_B_CW/Block/MainFlow3/Card2", "embeds"),
-      e("osgraph://MOD_A_UI/Screen/Main/Home", "osgraph://MOD_B_CW/Block/MainFlow3/Header2", "embeds"),
-      e("osgraph://MOD_A_UI/Screen/Main/Home", "osgraph://MOD_B_CW/Structure/ST_Main2", "references"),
-      e("osgraph://MOD_A_UI/Screen/Main/Home", "osgraph://MOD_B_CW/Entity/Exact", "references")
+      e("osgraph://APP_A_UI/Screen/Main/Home", "osgraph://APP_B_CW/Entity/Size2", "references"),
+      e("osgraph://APP_A_UI/Screen/Main/Home", "osgraph://APP_B_CW/Block/MainFlow3/Card2", "embeds"),
+      e("osgraph://APP_A_UI/Screen/Main/Home", "osgraph://APP_B_CW/Block/MainFlow3/Header2", "embeds"),
+      e("osgraph://APP_A_UI/Screen/Main/Home", "osgraph://APP_B_CW/Structure/ST_Main2", "references"),
+      e("osgraph://APP_A_UI/Screen/Main/Home", "osgraph://APP_B_CW/Entity/Exact", "references")
     ],
     skipped: []
   };
   const producer: ExtractedModule = {
-    module: "MOD_B_CW",
+    module: "APP_B_CW",
     nodes: [
-      { id: "osgraph://MOD_B_CW/Entity/Size", label: "Size", kind: "Entity", module: "MOD_B_CW" },
-      { id: "osgraph://MOD_B_CW/Entity/Exact", label: "Exact", kind: "Entity", module: "MOD_B_CW" },
-      { id: "osgraph://MOD_B_CW/Block/MainFlow/Card", label: "Card", kind: "Block", module: "MOD_B_CW", uiFlow: "MainFlow" },
-      { id: "osgraph://MOD_B_CW/Block/A/Header", label: "Header", kind: "Block", module: "MOD_B_CW", uiFlow: "A" },
-      { id: "osgraph://MOD_B_CW/Block/B/Header", label: "Header", kind: "Block", module: "MOD_B_CW", uiFlow: "B" }
+      { id: "osgraph://APP_B_CW/Entity/Size", label: "Size", kind: "Entity", module: "APP_B_CW" },
+      { id: "osgraph://APP_B_CW/Entity/Exact", label: "Exact", kind: "Entity", module: "APP_B_CW" },
+      { id: "osgraph://APP_B_CW/Block/MainFlow/Card", label: "Card", kind: "Block", module: "APP_B_CW", uiFlow: "MainFlow" },
+      { id: "osgraph://APP_B_CW/Block/A/Header", label: "Header", kind: "Block", module: "APP_B_CW", uiFlow: "A" },
+      { id: "osgraph://APP_B_CW/Block/B/Header", label: "Header", kind: "Block", module: "APP_B_CW", uiFlow: "B" }
     ],
     edges: [],
     skipped: []
   };
   const { snapshot } = buildSnapshot({ scopeName: "demo", modules: [consumer, producer], layerAssign, now });
-  const from = "osgraph://MOD_A_UI/Screen/Main/Home";
+  const from = "osgraph://APP_A_UI/Screen/Main/Home";
   const link = (t: string) => snapshot.links.find((l) => l.source === from && l.target === t);
   const byId = (id: string) => snapshot.nodes.find((n) => n.id === id);
 
   it("Size2 resolves to the producer's Size, marked AMBIGUOUS 0.5 (inferred, not read)", () => {
-    expect(link("osgraph://MOD_B_CW/Entity/Size")).toMatchObject({ confidence: "AMBIGUOUS", confidence_score: 0.5 });
-    expect(byId("osgraph://MOD_B_CW/Entity/Size2")).toBeUndefined();
+    expect(link("osgraph://APP_B_CW/Entity/Size")).toMatchObject({ confidence: "AMBIGUOUS", confidence_score: 0.5 });
+    expect(byId("osgraph://APP_B_CW/Entity/Size2")).toBeUndefined();
   });
 
   it("works for flow-qualified kinds too: MainFlow3/Card2 → MainFlow/Card", () => {
-    expect(link("osgraph://MOD_B_CW/Block/MainFlow/Card")).toMatchObject({ relation: "embeds", confidence: "AMBIGUOUS" });
+    expect(link("osgraph://APP_B_CW/Block/MainFlow/Card")).toMatchObject({ relation: "embeds", confidence: "AMBIGUOUS" });
   });
 
   it("an exact match is never downgraded", () => {
-    expect(link("osgraph://MOD_B_CW/Entity/Exact")).toMatchObject({ confidence: "EXTRACTED", confidence_score: 1 });
+    expect(link("osgraph://APP_B_CW/Entity/Exact")).toMatchObject({ confidence: "EXTRACTED", confidence_score: 1 });
   });
 
   it("an ambiguous base name (two Header blocks) is not guessed: counted placeholder", () => {
     expect(snapshot.links.some((l) => l.source === from && /\/Header$/.test(l.target))).toBe(false);
-    expect(byId("osgraph://MOD_B_CW/Block/MainFlow3/Header2")).toMatchObject({ placeholder: true });
+    expect(byId("osgraph://APP_B_CW/Block/MainFlow3/Header2")).toMatchObject({ placeholder: true });
   });
 
   it("a numbered name whose base does not exist stays a counted placeholder", () => {
-    expect(byId("osgraph://MOD_B_CW/Structure/ST_Main2")).toMatchObject({ placeholder: true });
+    expect(byId("osgraph://APP_B_CW/Structure/ST_Main2")).toMatchObject({ placeholder: true });
     expect(snapshot.graph.osgraph.placeholderCount).toBe(2);
   });
 });
@@ -499,14 +499,14 @@ describe("resolveScopeArtifactPaths: the one scope-artifact path seam (issue #4)
   const graphDir = join(tmpdir(), "osgraph-resolver-demo");
 
   it("returns the ADR-0005 layout <graphDir>/<scope>/{graph,meta,flows}.json", () => {
-    const paths = resolveScopeArtifactPaths(graphDir, "MOD_Demo_X");
+    const paths = resolveScopeArtifactPaths(graphDir, "APP_Demo_X");
     expect(paths).toEqual({
-      dir: join(graphDir, "MOD_Demo_X"),
-      graph: join(graphDir, "MOD_Demo_X", "graph.json"),
-      meta: join(graphDir, "MOD_Demo_X", "meta.json"),
-      flows: join(graphDir, "MOD_Demo_X", "flows.json")
+      dir: join(graphDir, "APP_Demo_X"),
+      graph: join(graphDir, "APP_Demo_X", "graph.json"),
+      meta: join(graphDir, "APP_Demo_X", "meta.json"),
+      flows: join(graphDir, "APP_Demo_X", "flows.json")
     });
-    expect(resolveScopeSnapshotPath(graphDir, "MOD_Demo_X")).toBe(paths.graph);
+    expect(resolveScopeSnapshotPath(graphDir, "APP_Demo_X")).toBe(paths.graph);
   });
 
   it("agrees with the sibling helpers every reader and writer already uses", () => {
@@ -525,9 +525,9 @@ describe("resolveScopeArtifactPaths: the one scope-artifact path seam (issue #4)
 
   it("is the tool context's default snapshot path, and the test override still wins", () => {
     const config = { graphDir, scopesDir: join(graphDir, "scopes") } as unknown as OsgraphConfig;
-    expect(createToolContext(config).snapshotPath("MOD_Demo_X")).toBe(join(graphDir, "MOD_Demo_X", "graph.json"));
+    expect(createToolContext(config).snapshotPath("APP_Demo_X")).toBe(join(graphDir, "APP_Demo_X", "graph.json"));
     const overridden = createToolContext(config, { snapshotPath: (scope) => `/elsewhere/${scope}.json` });
-    expect(overridden.snapshotPath("MOD_Demo_X")).toBe("/elsewhere/MOD_Demo_X.json");
+    expect(overridden.snapshotPath("APP_Demo_X")).toBe("/elsewhere/APP_Demo_X.json");
   });
 
   it("an invalid scope name still reports a never-rebuilt graphCompleteness, as before the seam", () => {

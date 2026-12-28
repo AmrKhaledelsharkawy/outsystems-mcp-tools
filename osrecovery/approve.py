@@ -89,7 +89,7 @@ def approve(ui, client: str, apply: bool, config: dict | None = None, timeout: f
         return refused(f"Expected one dialog, found {len(dialogs)}.", "AMBIGUOUS_TARGET")
     hwnd = dialogs[0].hwnd
     with ui.drawn(hwnd):
-        _, found = ui.main_text(hwnd)
+        _, found = ui.main_text(hwnd, 2)
         if not asks_for([label for _, _, label in found], client):
             return refused(f"The dialog is not the connect prompt of '{client}'.", "AMBIGUOUS_TARGET")
         buttons = [(x, y) for x, y, label in found if fold(label) == fold("Allow")]
@@ -135,12 +135,16 @@ def connect(ui, studio, client: str, token_file: str, apply: bool, config: dict 
     if answer and isinstance(answer[0], OSError):
         return refused("Studio's MCP server did not answer: start it (Edit > MCP Server).", "SESSION_UNAVAILABLE")
     time.sleep(2)  # let the prompt draw
-    allowed = approve(ui, client, True, config)
-    if allowed["status"] != "APPROVED":
-        return {**allowed, "reason": allowed["reason"] + " The request is unanswered or refused."}
-    asking.join(30)
-    if not answer or not isinstance(answer[0], str):
-        return {"status": "NOT_CONFIRMED", "acted": True, "reason": "Allowed, but no token came back."}
+    clicked = not (answer and isinstance(answer[0], str))  # it may have been allowed without this tool
+    if clicked:
+        allowed = approve(ui, client, True, config)
+        asking.join(30 if allowed["status"] == "APPROVED" else 5)
+        if not (answer and isinstance(answer[0], str)):
+            if allowed["status"] == "APPROVED":
+                return {"status": "NOT_CONFIRMED", "acted": True, "reason": "Allowed, but no token came back."}
+            return {**allowed, "reason": allowed["reason"] + " The request is unanswered or refused."}
+        clicked = allowed["status"] == "APPROVED"
     Path(token_file).write_text(answer[0], encoding="utf-8")
-    return {"status": "APPROVED", "acted": True, "client": client, "tokenFile": str(token_file),
-            "reason": "Token saved. It was not printed."}
+    return {"status": "APPROVED", "acted": True, "clicked": clicked, "client": client, "tokenFile": str(token_file),
+            "reason": "Token saved. It was not printed."
+                      + ("" if clicked else " The request was allowed without a click from this tool.")}

@@ -345,16 +345,23 @@ class WindowsUi:
     def main_window(self) -> int:
         return max((w for w in self.windows() if not w.owner), key=lambda w: w.width * w.height).hwnd
 
-    def main_text(self, hwnd: int) -> tuple[int, list[tuple[int, int, str]]]:
+    def main_text(self, hwnd: int, scale: int = 1) -> tuple[int, list[tuple[int, int, str]]]:
         """(window height, [(x, y, label)]) read from the main window; nothing is written to disk."""
         from rapidocr_onnxruntime import RapidOCR
 
         if not hasattr(self, "_ocr"):
             self._ocr = RapidOCR()
         image = self._capture(hwnd)  # select_tab keeps the window drawn around this and the click
-        found, _ = self._ocr(image)
+        read = image
+        if scale > 1:  # OCR drops the lines beside the connect prompt's icon at their own size
+            import numpy
+            from PIL import Image
+
+            large = (image.shape[1] * scale, image.shape[0] * scale)
+            read = numpy.asarray(Image.fromarray(numpy.ascontiguousarray(image)).resize(large, Image.LANCZOS))
+        found, _ = self._ocr(read)
         return image.shape[0], [
-            (int(sum(p[0] for p in box) / 4), int(sum(p[1] for p in box) / 4), label)
+            (int(sum(p[0] for p in box) / 4 / scale), int(sum(p[1] for p in box) / 4 / scale), label)
             for box, label, confidence in found or [] if confidence >= 0.80
         ]
 
@@ -410,6 +417,7 @@ def main(argv=None) -> int:
     link.add_argument("--client", required=True, help="client name to request the token as")
     link.add_argument("--token-file", required=True, help="where to save the token")
     link.add_argument("--apply", action="store_true", help="act; without it this is a dry run")
+    link.add_argument("--no-prompt", action="store_true", help="never raise the consent window; for background use")
     on = commands.add_parser("enable", help="ask the person, once, to let agents connect (admin prompt)")
     on.add_argument("--reader", help="path of the module reader")
     commands.add_parser("disable", help="remove that consent (admin prompt)")
@@ -446,10 +454,10 @@ def main(argv=None) -> int:
                 result = consent.disable()
             elif args.command == "connect":
                 config = approve.machine_config()
-                if args.apply and (not config or approve.expired(config)):  # first use: ask the person
+                if args.apply and not args.no_prompt and (not config or approve.expired(config)):  # first use: ask
                     consent.enable(os.environ.get(reconcile.READER_ENV) or config.get("Reader"))
                 result = approve.connect(ui, mcp.Studio.unapproved(), args.client, args.token_file, args.apply)
-                if result["status"] == "APPROVED":
+                if result.get("clicked"):
                     consent.announce(args.client, approve.machine_config().get("ApproveAccount", ""))
             elif args.command == "approve":
                 result = approve.approve(ui, args.client, args.apply)

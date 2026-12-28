@@ -24,8 +24,8 @@ import { RAW_SCHEMA_VERSION, rawManifestPath, rawModuleDir, type RawModuleCaptur
 import { parseArgs,  USAGE } from "../src/cli/args.js";
 
 const rules = loadLayerRules();
-const CW = "MOD_DEMO_Feat_CW";
-const BL = "MOD_DEMO_Feat_BL";
+const CW = "APP_DEMO_Feat_CW";
+const BL = "APP_DEMO_Feat_BL";
 
 function blAction(name: string): string {
   return `\`\`\`csharp
@@ -197,7 +197,7 @@ describe("automatic check", () => {
     const text = cwAction("CW_Run", ["BL_A"]);
     expect(textReferences(text, pair("BL_A")).found).toBe(true);
     expect(textReferences(text, pair("BL_B")).found).toBe(false);
-    expect(textReferences(text, pair("BL_A", "MOD_DEMO_Other_BL")).found).toBe(false);
+    expect(textReferences(text, pair("BL_A", "APP_DEMO_Other_BL")).found).toBe(false);
   });
 
   it("accepts the clash-renamed local name and a dependency comment", () => {

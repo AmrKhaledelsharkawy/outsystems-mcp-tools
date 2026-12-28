@@ -61,9 +61,9 @@ describe("osgraph CLI smoke", () => {
     const scopesDir = join(root, "scopes");
     const graphDir = join(root, "graphs");
     try {
-      new ScopeStore(scopesDir).define({ name: "demo", modules: ["MOD_Demo_X_BL"] });
+      new ScopeStore(scopesDir).define({ name: "demo", modules: ["APP_Demo_X_BL"] });
       // A minimal complete raw capture: one data-model text plus the manifest written last.
-      const moduleDir = join(graphDir, "demo", "raw", "MOD_Demo_X_BL");
+      const moduleDir = join(graphDir, "demo", "raw", "APP_Demo_X_BL");
       mkdirSync(moduleDir, { recursive: true });
       const entities = readFileSync(join(here, "fixtures", "synthetic", "entities.txt"), "utf8");
       writeFileSync(join(moduleDir, "entities.txt"), entities);
@@ -72,7 +72,7 @@ describe("osgraph CLI smoke", () => {
         JSON.stringify({
           schemaVersion: 1,
           scope: "demo",
-          module: "MOD_Demo_X_BL",
+          module: "APP_Demo_X_BL",
           moduleType: "Traditional",
           capturedAt: "2026-11-01T00:00:00.000Z",
           referencedOnlyCount: 0,

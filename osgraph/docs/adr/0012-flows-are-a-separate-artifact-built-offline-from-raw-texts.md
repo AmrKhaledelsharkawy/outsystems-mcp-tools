@@ -77,10 +77,10 @@ So flow data is roughly **2.8×** the graph data for the same elements, and the 
 is **`flows.json` ≤ 0.6 × `raw/`**.
 
 **Confirmed live the same day** on the module the open point named. A staged rebuild of
-`MOD_DEMO_Booking_CW` (scope `demoflows`, 2026-10-30, 664 s — almost exactly ADR-0007's ≈11-minutes-
+`APP_DEMO_Booking_CW` (scope `demoflows`, 2026-10-30, 664 s — almost exactly ADR-0007's ≈11-minutes-
 per-module budget) captured 19 texts totalling **580 kB**, which parse to **304 kB** of flow data:
 
-| | measured on `MOD_DEMO_Booking_CW` |
+| | measured on `APP_DEMO_Booking_CW` |
 |---|---|
 | `raw/` bytes | 594,119 (19 texts; the largest single block is 146 kB) |
 | `flows.json` bytes for that module | 310,817 |
@@ -97,7 +97,7 @@ appendix.
 
 The second CW module measured **0.837**, outside the budget:
 
-| | `MOD_DEMO_Booking_CW` | `MOD_DEMO_Application_CW` |
+| | `APP_DEMO_Booking_CW` | `APP_DEMO_Application_CW` |
 |---|---|---|
 | `raw/` | 580 kB | 1,253 kB |
 | `flows.json` share | 304 kB | 1,049 kB |
@@ -248,7 +248,7 @@ artifacts are written seconds apart by the same run.
 ## Live-verification open points (F6 must close these)
 
 - ~~**The size budget.**~~ **Closed 2026-10-30, and the budget was revised**: 0.523 on
-  `MOD_DEMO_Booking_CW` but **0.837** on `MOD_DEMO_Application_CW`, so the bound became
+  `APP_DEMO_Booking_CW` but **0.837** on `APP_DEMO_Application_CW`, so the bound became
   ≤ 1.0 × `raw/`. See the correction above — including the scaling limit it exposed, which is the
   one open design item this slice leaves behind.
 - ~~**The "Unverified" syntax table.**~~ **Closed 2026-10-30 (F6).** Fourteen constructs moved to
@@ -259,7 +259,7 @@ artifacts are written seconds apart by the same run.
 - ~~**Whether `raw/` byte-equals the live tool text.**~~ **Closed**: a real staged rebuild wrote
   `raw/`, and `reextract` from it reproduces every module's live node/edge counts exactly.
 - **New, found by F6 — Studio's own text is not deterministic.** Two live reads of an unchanged
-  `MOD_DEMO_Employment_CW` gave 8 of 9 texts byte-identical; `EmploymentJob_MainBlock`
+  `APP_DEMO_Employment_CW` gave 8 of 9 texts byte-identical; `EmploymentJob_MainBlock`
   differed only in the order of one event handler's `SetArgumentValue` calls. The parser therefore
   sorts unordered collections (a node's `arguments`, `bindings`) and keeps semantic order
   (`assignments`, switch cases). Result: the module's flows are byte-identical across the two live

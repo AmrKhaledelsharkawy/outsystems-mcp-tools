@@ -167,7 +167,7 @@ export function renderFlow(action: FlowAction, walked: WalkedNode[] = walkFlow(a
   for (const { index, node, unreached } of walked) {
     const ports = renderPorts(action, node, indexOf);
     // A node Studio has DISABLED does not run, and reads as ordinary logic unless it is marked.
-    // Three such nodes sit in the live MOD_EX_Demo_Staffing_CW/RegisterOnClick flow.
+    // Three such nodes sit in the live APP_EX_Demo_Staffing_CW/RegisterOnClick flow.
     const disabled = node.properties?.some((p) => p.name === "IsDisabled" && p.value === "true") === true;
     lines.push(
       `  ${unreached ? "*" : " "}${index} ${disabled ? "[disabled] " : ""}${renderNodeBody(node)}${

@@ -52,8 +52,8 @@ This package makes the token **survive across sessions** in a git-ignored
 
 ### The optional hook
 
-`os-mcp-guard.sh` injects a reminder naming three **MOD-specific review skills**
-(`mod-code-review`, `servicestudio-action-layout`, `mod-naming-convention`) that are
+`os-mcp-guard.sh` injects a reminder naming three **team-specific review skills**
+(`code-review`, `action-layout` and `naming` skills) that are
 **not part of this repository** — they belong to a private OutSystems build convention.
 
 If you don't have those skills, install with `-SkipMcpGuard`. Nothing else depends on it.
@@ -79,7 +79,7 @@ No Python packages are required — the guard uses only the standard library.
 # from this folder
 ./install.ps1
 
-# if you do not have the MOD review skills (most people):
+# if you do not have those review skills (most people):
 ./install.ps1 -SkipMcpGuard
 
 # see exactly what would change, write nothing:

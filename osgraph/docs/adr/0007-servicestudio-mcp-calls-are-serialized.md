@@ -33,7 +33,7 @@ date-superseded: 2026-10-31
 > order; `drain()` is awaited before any rebuild returns. The replacement ADR is
 > [ADR-0013](0013-servicestudio-reads-run-four-wide.md).
 
-Live evidence (2026-10-29): two read calls issued concurrently (`getScreenNames` and `getActionNames`, in parallel with other reads) failed with `[-32000] OML not found: C:\Users\LENOVO\AppData\Local\Temp\ServiceStudio.MCPServer\<id>-in.oml`, while the same calls retried one after the other succeeded. The server exports a temporary OML per call into a shared temp folder and concurrent calls race on that file. Parallel extraction is therefore not a speed-up on this build; it is a source of spurious element failures that would burn OSG-011's one retry and drop elements from the graph.
+Live evidence (2026-10-29): two read calls issued concurrently (`getScreenNames` and `getActionNames`, in parallel with other reads) failed with `[-32000] OML not found: C:\Users\<user>\AppData\Local\Temp\ServiceStudio.MCPServer\<id>-in.oml`, while the same calls retried one after the other succeeded. The server exports a temporary OML per call into a shared temp folder and concurrent calls race on that file. Parallel extraction is therefore not a speed-up on this build; it is a source of spurious element failures that would burn OSG-011's one retry and drop elements from the graph.
 
 Decision:
 
@@ -116,14 +116,14 @@ one's 6 kind-level calls timed separately, the picture changes:
 
 | module | 6 kind-level calls | per call | largest payload in the set | own elements left after the referenced-only filter |
 |---|---|---|---|---|
-| `MOD_DEMO_CommonLookups_LKP` | **29.7 s** | ≈4.9 s | `getDataModel` 258 kB | 47 (47 server actions; no screens/blocks/client actions) |
+| `APP_DEMO_CommonLookups_LKP` | **29.7 s** | ≈4.9 s | `getDataModel` 258 kB | 47 (47 server actions; no screens/blocks/client actions) |
 | `demoportal` | **64.9 s** | ≈10.8 s | `getWebBlockNames` 69 kB | 38 (37 screens + 1 server action) |
-| `MOD_DEMO_Portal_CW` | **110.8 s** | ≈18.5 s | `getStructures` 56 kB | 65 (1 screen, 56 of 158 blocks, 2 client, 6 server) |
+| `APP_DEMO_Portal_CW` | **110.8 s** | ≈18.5 s | `getStructures` 56 kB | 65 (1 screen, 56 of 158 blocks, 2 client, 6 server) |
 
 Two corrections to this ADR's own arithmetic:
 
 1. **Per-call latency is a property of the module, not of the payload.** The LKP returned
-   258 kB in 5.1 s; `MOD_DEMO_Portal_CW`'s `getScreenNames` returned **164 bytes in 20.2 s**.
+   258 kB in 5.1 s; `APP_DEMO_Portal_CW`'s `getScreenNames` returned **164 bytes in 20.2 s**.
    Cost therefore cannot be estimated from output size — only measured per module. The single
    "≈12.5 s per call" figure recorded earlier is this build's *average over one module*; the
    real range across three modules is **4.9 – 18.5 s**.

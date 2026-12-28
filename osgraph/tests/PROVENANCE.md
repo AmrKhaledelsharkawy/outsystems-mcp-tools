@@ -32,7 +32,7 @@ Two consequences worth stating, because both have already bitten:
 
 - **A real name is a real name wherever it appears** — including as a bare string in an in-memory
   fake, with no fixture file involved. The published tests use pseudonyms (`demoportal`,
-  `MOD_DEMO_*`) for exactly this reason. Renaming them changed no behaviour: in those tests a module
+  `APP_DEMO_*`) for exactly this reason. Renaming them changed no behaviour: in those tests a module
   name is an opaque key.
 - **Adding a file to the published set is a deliberate edit**, because the config names each file
   instead of globbing. A glob would pass on a developer machine (where the local files exist) and

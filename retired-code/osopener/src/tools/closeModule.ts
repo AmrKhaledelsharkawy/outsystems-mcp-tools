@@ -20,7 +20,7 @@ const closeModuleInput = z.object(closeModuleShape);
 
 /**
  * A module tab's UIA label is `<Module> (<Application>)` (live 2026-10-30). Matching on the module
- * part alone would make `MOD_EX_Demo_Portal_CW` also match a hypothetical `MOD_EX_Demo_Portal_CW2`, so
+ * part alone would make `APP_EX_Demo_Portal_CW` also match a hypothetical `APP_EX_Demo_Portal_CW2`, so
  * the regex anchors on the ` (` that starts the application name — or on the end of the label: live 2026-11-20, a
  * module without an application (e.g. a theme module) shows a bare `<Module>` label. It deliberately does NOT
  * match a modified tab (`* <Module> ...`): closeModule refuses those before calling `tab-close`, and if a module

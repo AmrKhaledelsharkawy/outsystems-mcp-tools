@@ -29,11 +29,11 @@ afterEach(() => {
 
 describe("layers: API, IS and ST (#90)", () => {
   it.each([
-    ["MOD_DEMO_Orders_API", "API"],
-    ["MOD_DEMO_Payments_IS", "IS"],
-    ["MOD_DEMO_Orders_ST", "ST"],
-    ["MOD_DEMO_Orders_BL", "BL"],
-    ["MOD_DEMO_Orders_Unknown", "UNKNOWN"]
+    ["APP_DEMO_Orders_API", "API"],
+    ["APP_DEMO_Payments_IS", "IS"],
+    ["APP_DEMO_Orders_ST", "ST"],
+    ["APP_DEMO_Orders_BL", "BL"],
+    ["APP_DEMO_Orders_Unknown", "UNKNOWN"]
   ])("%s is %s", (name, layer) => {
     expect(assignLayer(name, rules)).toBe(layer);
   });
@@ -73,8 +73,8 @@ const EXPOSED = `(OutSystems.Model.IESpace eSpace) => {
     var id = getOrder.CreateInputParameter("Id");
     var startNode = getOrder.CreateNode<OutSystems.Model.Logic.Nodes.IStartNode>();
     // Real Studio text declares each lookup ONCE, in the first method that uses it; later methods reuse the var.
-    var mOD_DEMO_Orders_BL = eSpace.References.Named("MOD_DEMO_Orders_BL");
-    var mOD_DEMO_Orders_CS = eSpace.References.Named("MOD_DEMO_Orders_CS");
+    var mOD_DEMO_Orders_BL = eSpace.References.Named("APP_DEMO_Orders_BL");
+    var mOD_DEMO_Orders_CS = eSpace.References.Named("APP_DEMO_Orders_CS");
     var bL_GetOrder2 = mOD_DEMO_Orders_BL.ServerActions.Named("BL_GetOrder");
     var bL_GetOrder = getOrder.CreateNode<OutSystems.Model.Logic.Nodes.IExecuteServerActionNode>("BL_GetOrder").ConnectedBelow(startNode);
     bL_GetOrder.Action = bL_GetOrder2;
@@ -125,7 +125,7 @@ const BL_TEXT = `(OutSystems.Model.IESpace eSpace) => {
     /*** creating IServerAction 'BL_GetOrder' ***/
     var bL_GetOrder = eSpace.CreateServerAction("BL_GetOrder");
     var startNode = bL_GetOrder.CreateNode<OutSystems.Model.Logic.Nodes.IStartNode>();
-    var mOD_DEMO_Payments_IS = eSpace.References.Named("MOD_DEMO_Payments_IS");
+    var mOD_DEMO_Payments_IS = eSpace.References.Named("APP_DEMO_Payments_IS");
     var iS_Charge = mOD_DEMO_Payments_IS.ServiceActions.Named("IS_Charge");
     var pay = bL_GetOrder.CreateNode<OutSystems.Model.Logic.Nodes.IExecuteServerActionNode>("Pay");
     pay.Action = iS_Charge;
@@ -143,17 +143,17 @@ function mod(name: string, extra: Partial<FakeModule>): FakeModule {
 
 function modules(): FakeModule[] {
   return [
-    mod("MOD_DEMO_Orders_API", { integrations: EXPOSED }),
-    mod("MOD_DEMO_Orders_BL", {
+    mod("APP_DEMO_Orders_API", { integrations: EXPOSED }),
+    mod("APP_DEMO_Orders_BL", {
       serverActions: [{ Name: "BL_GetOrder", IsReferenced: false }],
       texts: { "ServerAction/BL_GetOrder": BL_TEXT },
       integrations: "SHOULD NEVER BE READ"
     }),
-    mod("MOD_DEMO_Orders_CS", {
+    mod("APP_DEMO_Orders_CS", {
       serverActions: [{ Name: "CS_GetTypeId", IsReferenced: false }],
       texts: { "ServerAction/CS_GetTypeId": CS_TEXT }
     }),
-    mod("MOD_DEMO_Payments_IS", {
+    mod("APP_DEMO_Payments_IS", {
       integrations: CONSUMED,
       serverActions: [{ Name: "IS_Charge", IsReferenced: false }],
       texts: { "ServerAction/IS_Charge": IS_ACTION_TEXT }
@@ -165,9 +165,9 @@ const scope = { name: "demo", modules: modules().map((m) => m.app.name) };
 
 describe("splitIntegrations", () => {
   it("gates on the module suffix only", () => {
-    expect(restModeOf("MOD_X_API")).toBe("exposed");
-    expect(restModeOf("MOD_X_IS")).toBe("consumed");
-    for (const n of ["MOD_X_BL", "MOD_X_CS", "MOD_X_SL", "MOD_X_CW", "MOD_X_UI", "MOD_X_LKP", "MOD_X_ST", "MOD_X_APIv2"]) {
+    expect(restModeOf("APP_X_API")).toBe("exposed");
+    expect(restModeOf("APP_X_IS")).toBe("consumed");
+    for (const n of ["APP_X_BL", "APP_X_CS", "APP_X_SL", "APP_X_CW", "APP_X_UI", "APP_X_LKP", "APP_X_ST", "APP_X_APIv2"]) {
       expect(restModeOf(n)).toBeUndefined();
     }
   });
@@ -180,7 +180,7 @@ describe("splitIntegrations", () => {
     expect(methods[0].text).not.toContain(`("CS_GetTypeId")`.concat(".Connected"));
     // CreateOrder never declares the CS reference itself (GetOrder did): it still gets it as context.
     expect(methods[1].text).toContain("CS_GetTypeId");
-    expect(methods[1].text).toContain('var mOD_DEMO_Orders_CS = eSpace.References.Named("MOD_DEMO_Orders_CS")');
+    expect(methods[1].text).toContain('var mOD_DEMO_Orders_CS = eSpace.References.Named("APP_DEMO_Orders_CS")');
     expect(methods[1].text).not.toContain('CreateAction("GetOrder")');
     expect(methods[2].text).toContain("CreateOnAuthenticationCallback");
   });
@@ -219,7 +219,7 @@ describe("import with REST (#90)", () => {
 
   it("captures raw/<module>/RestAPI/<Api>/<Method>.txt and lists them in the manifest", async () => {
     const { dir } = await run();
-    const api = readRawModule(dir, "demo", "MOD_DEMO_Orders_API");
+    const api = readRawModule(dir, "demo", "APP_DEMO_Orders_API");
     const rest = api.manifest.texts.filter((t) => t.kind === "RestMethod");
     expect(rest.map((t) => t.file)).toEqual([
       "RestAPI/OrdersAPI/GetOrder.txt",
@@ -227,28 +227,28 @@ describe("import with REST (#90)", () => {
       "RestAPI/OrdersAPI/OnAuthentication.txt"
     ]);
     expect(rest.map((t) => t.name)).toEqual(["OrdersAPI/GetOrder", "OrdersAPI/CreateOrder", "OrdersAPI/OnAuthentication"]);
-    const is = readRawModule(dir, "demo", "MOD_DEMO_Payments_IS");
+    const is = readRawModule(dir, "demo", "APP_DEMO_Payments_IS");
     expect(is.manifest.texts.map((t) => `${t.kind}:${t.file}`)).toContain("ConsumedRestMethod:RestAPI/PaymentsApi/Charge.txt");
     // No other layer's manifest carries a REST entry (manifest check).
-    for (const other of ["MOD_DEMO_Orders_BL", "MOD_DEMO_Orders_CS"]) {
+    for (const other of ["APP_DEMO_Orders_BL", "APP_DEMO_Orders_CS"]) {
       const m = readRawModule(dir, "demo", other).manifest;
       expect(m.texts.some((t) => /Rest/.test(t.kind) || t.file.startsWith("RestAPI/"))).toBe(false);
     }
     expect(listRawModules(dir, "demo")).toHaveLength(4);
-    expect(rawManifestPath(dir, "demo", "MOD_DEMO_Orders_API")).toContain("manifest.json");
+    expect(rawManifestPath(dir, "demo", "APP_DEMO_Orders_API")).toContain("manifest.json");
   });
 
   it("makes each REST method a node, with edges to what it calls", async () => {
     const { snapshot } = await run();
     const ids = new Set(snapshot.nodes.map((n) => n.id));
-    expect(ids.has("osgraph://MOD_DEMO_Orders_API/RestMethod/OrdersAPI/GetOrder")).toBe(true);
-    expect(ids.has("osgraph://MOD_DEMO_Orders_API/RestMethod/OrdersAPI/CreateOrder")).toBe(true);
-    expect(ids.has("osgraph://MOD_DEMO_Payments_IS/ConsumedRestMethod/PaymentsApi/Charge")).toBe(true);
+    expect(ids.has("osgraph://APP_DEMO_Orders_API/RestMethod/OrdersAPI/GetOrder")).toBe(true);
+    expect(ids.has("osgraph://APP_DEMO_Orders_API/RestMethod/OrdersAPI/CreateOrder")).toBe(true);
+    expect(ids.has("osgraph://APP_DEMO_Payments_IS/ConsumedRestMethod/PaymentsApi/Charge")).toBe(true);
     const has = (s: string, t: string) => snapshot.links.some((l) => l.source === s && l.target === t);
     expect(
       has(
-        "osgraph://MOD_DEMO_Orders_API/RestMethod/OrdersAPI/GetOrder",
-        "osgraph://MOD_DEMO_Orders_BL/ServerAction/BL_GetOrder"
+        "osgraph://APP_DEMO_Orders_API/RestMethod/OrdersAPI/GetOrder",
+        "osgraph://APP_DEMO_Orders_BL/ServerAction/BL_GetOrder"
       )
     ).toBe(true);
   });
@@ -257,23 +257,23 @@ describe("import with REST (#90)", () => {
     const { snapshot } = await run();
     const to = (m: string) =>
       snapshot.links
-        .filter((l) => l.source === `osgraph://MOD_DEMO_Orders_API/RestMethod/OrdersAPI/${m}`)
+        .filter((l) => l.source === `osgraph://APP_DEMO_Orders_API/RestMethod/OrdersAPI/${m}`)
         .map((l) => l.target);
-    expect(to("GetOrder")).not.toContain("osgraph://MOD_DEMO_Orders_CS/ServerAction/CS_GetTypeId");
-    expect(to("CreateOrder")).toContain("osgraph://MOD_DEMO_Orders_CS/ServerAction/CS_GetTypeId");
+    expect(to("GetOrder")).not.toContain("osgraph://APP_DEMO_Orders_CS/ServerAction/CS_GetTypeId");
+    expect(to("CreateOrder")).toContain("osgraph://APP_DEMO_Orders_CS/ServerAction/CS_GetTypeId");
   });
 
   it("queryImpact(dependents) from a consumed method reaches its BL caller and the exposed endpoint above it", async () => {
     const { snapshot } = await run();
     const impact = computeImpact(
       snapshot as never,
-      "osgraph://MOD_DEMO_Payments_IS/ConsumedRestMethod/PaymentsApi/Charge",
+      "osgraph://APP_DEMO_Payments_IS/ConsumedRestMethod/PaymentsApi/Charge",
       "dependents"
     );
     const reached = impact.nodes.map((n) => n.id);
-    expect(reached).toContain("osgraph://MOD_DEMO_Payments_IS/ServerAction/IS_Charge");
-    expect(reached).toContain("osgraph://MOD_DEMO_Orders_BL/ServerAction/BL_GetOrder");
-    expect(reached).toContain("osgraph://MOD_DEMO_Orders_API/RestMethod/OrdersAPI/GetOrder");
+    expect(reached).toContain("osgraph://APP_DEMO_Payments_IS/ServerAction/IS_Charge");
+    expect(reached).toContain("osgraph://APP_DEMO_Orders_BL/ServerAction/BL_GetOrder");
+    expect(reached).toContain("osgraph://APP_DEMO_Orders_API/RestMethod/OrdersAPI/GetOrder");
   });
 
   it("flags API -> CS and no other REST edge as a violation", async () => {
@@ -288,11 +288,11 @@ describe("import with REST (#90)", () => {
   it("builds method flows that getFlow walks", async () => {
     const { flows } = await run();
     expect(flows.parseErrorCount).toBe(0);
-    const out = buildGetFlowResult(flows, { scope: "demo", element: "osgraph://MOD_DEMO_Orders_API/RestMethod/OrdersAPI/GetOrder" });
+    const out = buildGetFlowResult(flows, { scope: "demo", element: "osgraph://APP_DEMO_Orders_API/RestMethod/OrdersAPI/GetOrder" });
     expect(out.element.kind).toBe("RestMethod");
     expect(out.actions[0].kind).toBe("RestMethod");
     expect(out.actions[0].nodeCount).toBe(3);
-    const consumed = buildGetFlowResult(flows, { scope: "demo", element: "osgraph://MOD_DEMO_Payments_IS/ConsumedRestMethod/PaymentsApi/Charge" });
+    const consumed = buildGetFlowResult(flows, { scope: "demo", element: "osgraph://APP_DEMO_Payments_IS/ConsumedRestMethod/PaymentsApi/Charge" });
     expect(consumed.actions[0].kind).toBe("ConsumedRestMethod");
   });
 });

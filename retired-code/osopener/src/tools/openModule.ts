@@ -69,7 +69,7 @@ function err(code: HelperError["code"], message: string, details?: unknown): Hel
 
 /**
  * Live 2026-10-30: Avalonia consumes the **first** `_` of a `MenuItem` header as its access-key mnemonic, so the
- * recent-modules entry for `MOD_EX_Demo_Portal_CW` is exposed to UI Automation as `MODEX_Demo_Portal_CW@<environment>`.
+ * recent-modules entry for `APP_EX_Demo_Portal_CW` is exposed to UI Automation as `APPEX_Demo_Portal_CW@<environment>`.
  * Matching a module name against a menu item must therefore make that first underscore optional and tolerate the
  * `@<environment>` suffix. See `.scratch/osgraph/live-evidence.md` §S3 and docs/uia-dump-2026-10-30-toggled.txt.
  */

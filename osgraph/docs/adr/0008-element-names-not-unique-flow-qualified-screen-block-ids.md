@@ -24,7 +24,7 @@ with no flow"*. That is not what this Studio build emits. From
 `tests/fixtures/demoportal/block/Partner_OTP.txt`:
 
 ```
-// IMobileBlockSignature MOD_DEMO_OTP_CW/MainFlow5/Partner_OTP
+// IMobileBlockSignature APP_DEMO_OTP_CW/MainFlow5/Partner_OTP
 ```
 
 The comment's form is `<Module>/[<Flow>/]<Name>`, and `src/extract/extractor.ts` /
@@ -43,7 +43,7 @@ nobody "corrects" the code to drop the flow segment and silently breaks cross-sc
 Amendment 1 above says the comment's flow-qualified id is "identical to the id that element receives
 once its own module is in scope". The live 30-module scope disproved it: Studio renames each imported
 UI flow per consumer (`MainFlow` → `MainFlow2…MainFlow12`, `Content` → `Content2`), and the comment
-carries that consumer-local name — `// IMobileBlockSignature MOD_DEMO_Profile_CW/MainFlow3/Profile_CW`
+carries that consumer-local name — `// IMobileBlockSignature APP_DEMO_Profile_CW/MainFlow3/Profile_CW`
 for a block that lives in the producer's `MainFlow`. The comment can also carry a historical element
 name (`ST_Password2`, `Lkp_AttachmentType2`, `MainUniversityQualification`). Result before the fix:
 29 in-scope nodes stayed `external`, 43 edges pointed at them, and every counter read 0.

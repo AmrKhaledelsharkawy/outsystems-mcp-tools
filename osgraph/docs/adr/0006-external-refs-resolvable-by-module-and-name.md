@@ -5,7 +5,7 @@ revises: OSG-006 "Opaque cross-module references" bullet; ADR-0005 "Cross-module
 
 # External references are resolvable by module and element name; node ids are shared across scope boundaries
 
-OSG-006 assumed a cross-module dependency arrives as an opaque key only — `eSpace.AddDependency(ParseGlobalKey("<key>"))` with "no readable name, no resolver tool" — and so gave every external ref a placeholder id `osgraph://external/<raw-key>` tagged `AMBIGUOUS`. Live evidence (2026-10-29, read-only `getDataModel` on `demoportal`) disproves the premise for this Studio build: every `AddDependency` line is immediately preceded by a comment naming the signature kind, the producer module and the element, e.g. `// IStaticEntitySignature OutSystemsUI/AccordionIconPosition`, `// IServerEntitySignature (System)/Activity`, `// IStaticEntitySignature MOD_DEMO_CommonLookups_LKP/LKP_Gender`. Module and element name are therefore available at the reference site, with no resolver call.
+OSG-006 assumed a cross-module dependency arrives as an opaque key only — `eSpace.AddDependency(ParseGlobalKey("<key>"))` with "no readable name, no resolver tool" — and so gave every external ref a placeholder id `osgraph://external/<raw-key>` tagged `AMBIGUOUS`. Live evidence (2026-10-29, read-only `getDataModel` on `demoportal`) disproves the premise for this Studio build: every `AddDependency` line is immediately preceded by a comment naming the signature kind, the producer module and the element, e.g. `// IStaticEntitySignature OutSystemsUI/AccordionIconPosition`, `// IServerEntitySignature (System)/Activity`, `// IStaticEntitySignature APP_DEMO_CommonLookups_LKP/LKP_Gender`. Module and element name are therefore available at the reference site, with no resolver call.
 
 Decision:
 
@@ -25,7 +25,7 @@ Decision:
   | anything else (themes, images, sites, resources, timers, processes, …) | not graphed in v1 |
 
   Canonical Kind spellings used in ids are exactly: `Entity`, `Structure`, `ServerAction`, `ClientAction`, `Screen`, `Block`, `Role`, and the layer-graph module node `osgraph://<Module>` (kind `module`, no further segments). Dependencies on non-graphed kinds are dropped silently (they are outside the v1 element set, not failures) and do not count toward `unresolvedExternalCount`. `requires_role` edges still target `osgraph://<Module>/Role/<Name>` as OSG-006 allows; a Role node is an edge-target placeholder with no data of its own, in scope or not.
-- **Module name spelling.** The producer module is stored verbatim from the comment, minus any surrounding parentheses: `(System)` → `System`. Its layer is `UNKNOWN` under OSG-003 (no MOD suffix), so edges into it are informational and never scored as violations. Any other module whose name does not match `layerSuffixPattern` is handled the same way; no special-casing of `System` beyond the paren strip.
+- **Module name spelling.** The producer module is stored verbatim from the comment, minus any surrounding parentheses: `(System)` → `System`. Its layer is `UNKNOWN` under OSG-003 (no suffix), so edges into it are informational and never scored as violations. Any other module whose name does not match `layerSuffixPattern` is handled the same way; no special-casing of `System` beyond the paren strip.
 - **Screens and blocks** referenced externally carry no UI-flow information in the comment; ADR-0008 defines how a flow-less external id relates to the flow-qualified in-scope id.
 
 Why this is an extension of OSG-006, not a reopening: the id scheme `osgraph://<Module>/<Kind>/<Name>` is unchanged and the anchor remains the in-scope source of truth; what changes is that the external placeholder is the exception (comment missing) rather than the rule. ADR-0005's "tagged with the target module name when known" is tightened to "always known when the comment exists", and its "in scope → resolve to the real node" rule is now satisfied by id identity rather than by a lookup step. Rejected alternative: keep `osgraph://external/<key>` as the id and add a `resolvesTo` attribute — rejected because two ids for one element break `queryPath`/`queryImpact` across scope boundaries and make byte-identical rebuilds depend on which modules happened to be in scope.
@@ -37,7 +37,7 @@ information in the comment". Live evidence says otherwise. The captured block te
 `tests/fixtures/demoportal/block/Partner_OTP.txt` reads:
 
 ```
-// IMobileBlockSignature MOD_DEMO_OTP_CW/MainFlow5/Partner_OTP
+// IMobileBlockSignature APP_DEMO_OTP_CW/MainFlow5/Partner_OTP
 ```
 
 so the comment's form is `<Module>/[<Flow>/]<Name>`, not `<Module>/<Name>`. The code already parses

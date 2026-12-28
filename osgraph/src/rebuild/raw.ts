@@ -11,7 +11,7 @@
  * `<graphDir>/<scope>/raw/<module>/`:
  *
  * ```
- * raw/MOD_DEMO_Booking_CW/
+ * raw/APP_DEMO_Booking_CW/
  *   manifest.json                        what was captured, and under which file name
  *   module/dataModel.txt                 getDataModel
  *   module/structures.txt                getStructures

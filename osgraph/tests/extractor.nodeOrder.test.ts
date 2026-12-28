@@ -11,14 +11,14 @@ import { extractModule } from "../src/extract/extractor.js";
 import { buildId } from "../src/extract/ids.js";
 import type { ExtractedEdge, ModuleInput } from "../src/extract/types.js";
 
-const sa = (name: string): string => buildId({ module: "MOD_DEMO_Auth_CS", kind: "ServerAction", name });
+const sa = (name: string): string => buildId({ module: "APP_DEMO_Auth_CS", kind: "ServerAction", name });
 const N = "OutSystems.Model.Logic.Nodes";
 
 /** One node "group": the lines the emitter prints for a node and the declarations it needs. */
 const groups: string[][] = [
   [`var startNode = phoneLogin.CreateNode<${N}.IStartNode>();`],
   [
-    `var mOD_DEMO_Auth_CS = eSpace.References.Named("MOD_DEMO_Auth_CS");`,
+    `var mOD_DEMO_Auth_CS = eSpace.References.Named("APP_DEMO_Auth_CS");`,
     `var getLoginUrl2 = mOD_DEMO_Auth_CS.ServerActions.Named("GetLoginUrl");`,
     `var getLoginUrl = phoneLogin.CreateNode<${N}.IExecuteServerActionNode>("GetLoginUrl");`,
     `getLoginUrl.Action = getLoginUrl2;`

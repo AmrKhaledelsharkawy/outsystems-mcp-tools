@@ -39,7 +39,7 @@ One of UI, CW (Core Widgets), SL (Services), BL (Business Logic), CS (Data), LKP
 _Avoid_: Tier, level
 
 **Layer rule**:
-An allowed/forbidden reference pair between two layers (e.g. "BL must never reference CW"). Stored in `layer-rules.json`, seeded from the org's MOD Code Review Template v1.0 matrix.
+An allowed/forbidden reference pair between two layers (e.g. "BL must never reference CW"). Stored in `layer-rules.json`, seeded from a layered-architecture code review matrix.
 _Avoid_: Policy, constraint (unqualified)
 
 **Violation**:

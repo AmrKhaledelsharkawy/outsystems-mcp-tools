@@ -284,7 +284,7 @@ export function parseElementFlows(text: string, ctx: FlowParseContext): ParsedEl
 
   /**
    * A reference written as a property path rather than a variable — `eSpace.AllExceptions` on an
-   * exception handler (live-confirmed in MOD_EX_Demo_Catalog_CW/Login). Only consulted for the few
+   * exception handler (live-confirmed in APP_EX_Demo_Catalog_CW/Login). Only consulted for the few
    * properties that hold a reference at all, so an ordinary expression can never land here.
    */
   const refForPath = (rhs: string): FlowRef | undefined => {
@@ -653,7 +653,7 @@ export function parseElementFlows(text: string, ctx: FlowParseContext): ParsedEl
           }
           // `<screen|block>.CreateEvent("NavigateToDashBoard")` declares an event the element can
           // RAISE, and an `ITriggerNode.Event` points at that variable. Live-confirmed in
-          // MOD_EX_Demo_Catalog_CW/CatalogRequestEditMode. Without this the trigger kept only its
+          // APP_EX_Demo_Catalog_CW/CatalogRequestEditMode. Without this the trigger kept only its
           // label, which happens to equal the event name — luck, not data.
           if (firstLiteral !== undefined && firstLiteral.length > 0) {
             syms.set(target, { t: "element", ref: makeRef({ name: firstLiteral }) });
@@ -704,7 +704,7 @@ export function parseElementFlows(text: string, ctx: FlowParseContext): ParsedEl
           // A flow node whose interface is OUTSIDE the v1 element set — an `IExternalSite`, say —
           // still has a name, and a navigate to it must say where it goes. It gets a ref with no
           // `kind` and therefore no graph `id`, exactly like an exception. Live-confirmed: the
-          // MOD_EX_Demo_Catalog_CW/Login screen navigates to the external site `RedirectToURL`, and
+          // APP_EX_Demo_Catalog_CW/Login screen navigates to the external site `RedirectToURL`, and
           // requiring a known kind here silently emptied its `Destination`.
           syms.set(target, {
             t: "element",
@@ -785,7 +785,7 @@ export function parseElementFlows(text: string, ctx: FlowParseContext): ParsedEl
         } else if (receiverSym.t === "action") {
           // A data action's or aggregate's own hook:
           // `getRequestDetails.OnAfterFetch.Destination = onAfterFetch_GetRequestDetails`
-          // (live-confirmed in MOD_EX_Demo_Catalog_CW/CatalogRequestMain). Qualified by the source's
+          // (live-confirmed in APP_EX_Demo_Catalog_CW/CatalogRequestMain). Qualified by the source's
           // name, because an element can have several and `OnAfterFetch` alone would not say which.
           const source = builds.get(receiverSym.actionId)?.action.name ?? receiver;
           addBinding("lifecycle", undefined, { name: `${source}.${handlerName}`, handler });
@@ -859,7 +859,7 @@ export function parseElementFlows(text: string, ctx: FlowParseContext): ParsedEl
         // Every other non-default setter is captured, with only the presentational ones excluded.
         // An allow-list was tried first and silently dropped `popup.SetShowPopup(…)` — the one
         // expression that answers "under which conditions is the popup shown?" on the live
-        // MOD_EX_Demo_Catalog_CW/CatalogRequestEditMode block. Excluding is safe to get wrong (one
+        // APP_EX_Demo_Catalog_CW/CatalogRequestEditMode block. Excluding is safe to get wrong (one
         // noisy binding); allow-listing is not (a missing one looks like "no condition").
         if (!WIDGET_SETTERS_IGNORED.has(method)) {
           addBinding("widgetExpression", receiverSym.widgetId, { name: method.replace(/^Set/, ""), expr });
@@ -998,7 +998,7 @@ export function parseElementFlows(text: string, ctx: FlowParseContext): ParsedEl
     // Keeping both yields a duplicate edge out of the If — one `False`, one vague `Target`. The
     // explicit statement names its port and wins; the chain's `Target` is dropped when the same
     // (from, to) pair is already covered explicitly. Live-confirmed in
-    // MOD_EX_Demo_Staffing_CW/StaffingJob_CreateNewRequest, which is also the answer to the
+    // APP_EX_Demo_Staffing_CW/StaffingJob_CreateNewRequest, which is also the answer to the
     // question ADR-0012 left open about what a `ConnectedBelow` off a branching node means.
     const explicitPairs = new Set(
       build.action.connectors.filter((c) => c.via === "explicit").map((c) => `${c.from}\u0000${c.to}`)
@@ -1021,7 +1021,7 @@ export function parseElementFlows(text: string, ctx: FlowParseContext): ParsedEl
   }
 
   // Studio's text is NOT deterministic for its unordered collections. Two live reads of an
-  // unchanged MOD_EX_Demo_Staffing_CW/StaffingJob_MainBlock differed only in the order of
+  // unchanged APP_EX_Demo_Staffing_CW/StaffingJob_MainBlock differed only in the order of
   // two event handlers' `SetArgumentValue` calls (same byte length, different bytes) — so an IR
   // that preserved text order could not be byte-stable across rebuilds however correct it was.
   //

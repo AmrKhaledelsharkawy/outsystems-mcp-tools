@@ -25,7 +25,7 @@ local.
 
 The modules this project was developed against belong to a customer estate. In the published ADRs
 and glossary, their module, application and domain-specific element names are replaced with stable
-pseudonyms — `demoportal` for the scope and its largest module, `MOD_DEMO_*` for modules, and
+pseudonyms — `demoportal` for the scope and its largest module, `APP_DEMO_*` for modules, and
 neutral element names — applied consistently so the examples still read as one coherent system.
 The published tests use the same pseudonyms, for the same reason (see
 [`../tests/PROVENANCE.md`](../tests/PROVENANCE.md)).

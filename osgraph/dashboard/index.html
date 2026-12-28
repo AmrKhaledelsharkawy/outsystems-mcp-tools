@@ -219,14 +219,14 @@
     <div class="card">
       <h2>New discovery</h2>
       <label class="sub">Starter module(s) &mdash; comma or space separated</label>
-      <input id="dStarters" list="dKnown" placeholder="MOD_MyApp_Portal_UI">
+      <input id="dStarters" list="dKnown" placeholder="APP_MyApp_Portal_UI">
       <datalist id="dKnown"></datalist>
       <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px">
         <div><label class="sub">Depth</label><select id="dDepth"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option></select></div>
         <div><label class="sub">Max modules</label><input id="dMax" type="number" min="1" max="500" value="150"></div>
       </div>
       <div class="sub" id="dDepthHelp" style="margin-top:6px"></div>
-      <label class="opt"><input id="dPrune" type="checkbox" checked> Skip LKP modules (layer rule: they reference nothing MOD) <span class="muted">&mdash; faster, but hides an LKP that breaks the rule</span></label>
+      <label class="opt"><input id="dPrune" type="checkbox" checked> Skip LKP modules (layer rule: they reference no other layer) <span class="muted">&mdash; faster, but hides an LKP that breaks the rule</span></label>
       <label class="opt"><input id="dCache" type="checkbox" checked> Reuse answers from earlier discoveries</label>
       <label class="opt"><input id="dDry" type="checkbox"> Dry run (cache only, never touches Service Studio)</label>
       <div style="display:flex; gap:8px; margin-top:14px; align-items:center; flex-wrap:wrap">

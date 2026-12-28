@@ -215,6 +215,7 @@ class Dashboard:
         style.configure("TButton", padding=(self.px(8), self.px(2)))
         style.configure("Head.TCheckbutton", background="white")
         style.configure("Head.TButton", background="white")
+        style.configure("Head.TRadiobutton", background="white")
         style.configure("Title.TLabel", font=("Segoe UI", 10, "bold"))
 
     def var(self, key, default):
@@ -282,7 +283,34 @@ class Dashboard:
         self.run_tip = Tooltip(self.run_button)
         self.check(row, "topmost", "Always on top", False, self.apply_topmost, style="Head.TCheckbutton")
         self.check(row, "compact", "Compact", False, self.toggle_compact, style="Head.TCheckbutton")
+        if len(self.config.environments) > 1:
+            self.build_environments()
         self.header.bind("<Configure>", self.wrap_header)
+
+    def build_environments(self):
+        row = tk.Frame(self.header, bg="white")
+        row.pack(fill="x", padx=self.px(12), pady=(0, self.px(6)))
+        tk.Label(row, text="Sync from", bg="white", fg="#374151").pack(side="left", padx=(0, self.px(8)))
+        self.environment = tk.StringVar(value=self.config.picked)
+        for host in self.config.environments:
+            label = f"{host} (default)" if host == self.config.default_environment else host
+            ttk.Radiobutton(row, text=label, value=host, variable=self.environment, style="Head.TRadiobutton",
+                            command=self.pick_environment).pack(side="left", padx=(0, self.px(8)))
+        self.environment_note = tk.Label(row, bg="white", fg="#b45309")
+        self.environment_note.pack(side="left")
+        self.note_environment()
+
+    def pick_environment(self):
+        try:
+            self.config.pick(self.environment.get())
+        except OSError as e:
+            messagebox.showerror("Environment", f"The choice was not saved:\n\n{e}", parent=self.root)
+        self.environment.set(self.config.picked)
+        self.note_environment()
+
+    def note_environment(self):
+        new = self.config.suffix and not os.path.exists(self.config.state_file)
+        self.environment_note.configure(text="Never synced: the next run pulls every module" if new else "")
 
     def wrap_header(self, event):
         for label in (self.badge, self.last_label, self.info_label):
@@ -366,8 +394,9 @@ class Dashboard:
         row = ttk.Frame(tab)
         row.pack(fill="x", pady=(0, self.px(6)))
         for text, path in (("Open sync folder", self.config.home), ("Open log", self.config.file("sync.log")),
-                           ("Open graph folder", self.config.graph)):
-            ttk.Button(row, text=text, command=lambda p=path: self.open_path(p)).pack(side="left", padx=(0, self.px(6)))
+                           ("Open graph folder", None)):  # asked at the click: it follows the picked environment
+            ttk.Button(row, text=text, command=lambda p=path: self.open_path(p or self.config.graph)
+                       ).pack(side="left", padx=(0, self.px(6)))
         holder = ttk.Frame(tab)
         holder.pack(fill="both", expand=True)
         self.status_text = self.text(holder, tabs=(self.px(170),))
@@ -532,6 +561,8 @@ class Dashboard:
 
     def tick(self):
         try:
+            if len(self.config.environments) > 1:
+                self.note_environment()
             self.show_header()
             self.show_status()
             if self.vars["compact"].get() and self.header.winfo_reqheight() != self.fitted:

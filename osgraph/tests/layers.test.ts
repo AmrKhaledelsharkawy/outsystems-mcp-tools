@@ -14,7 +14,7 @@ import { listViolations, moduleOfNode, type SnapshotLike } from "../src/layers/v
 const here = dirname(fileURLToPath(import.meta.url));
 const rules = loadLayerRules();
 
-/** OSG-003 allow map; #90 added API, IS and ST (and ST/IS targets) per the MOD layer map. */
+/** OSG-003 allow map; #90 added API, IS and ST (and ST/IS targets) per the layer map. */
 const OSG003_ALLOW = {
   UI: ["UI", "CW", "SL"],
   CW: ["CW", "SL", "ST", "LKP"],
@@ -35,7 +35,7 @@ describe("loadLayerRules", () => {
 
   it("loads the shipped file and matches OSG-003 literally", () => {
     expect(rules.schemaVersion).toBe(1);
-    expect(rules.source).toBe("MOD Code Review Template v1.0");
+    expect(rules.source).toBe("Layered architecture rules");
     expect(rules.layers).toEqual(LAYERS);
     expect(rules.layerSuffixPattern).toBe("(?<!PlatformRuntime)_(UI|CW|SL|API|BL|IS|CS|ST|LKP)$");
     expect(rules.unknownLayerTag).toBe("UNKNOWN");
@@ -82,24 +82,24 @@ describe("loadLayerRules", () => {
 
 describe("assignLayer", () => {
   it.each([
-    ["MOD_DEMO_Portal_CW", "CW"],
-    ["MOD_DEMO_CommonLookups_LKP", "LKP"],
+    ["APP_DEMO_Portal_CW", "CW"],
+    ["APP_DEMO_CommonLookups_LKP", "LKP"],
     ["PlatformRuntime_API", "UNKNOWN"],
-    ["MOD_DEMO_FileStore_CS", "CS"],
-    ["MOD_DEMO_Portal_BL", "BL"],
-    ["MOD_DEMO_Integration_SL", "SL"],
-    ["MOD_DEMO_UI", "UI"],
+    ["APP_DEMO_FileStore_CS", "CS"],
+    ["APP_DEMO_Portal_BL", "BL"],
+    ["APP_DEMO_Integration_SL", "SL"],
+    ["APP_DEMO_UI", "UI"],
     ["demoportal", "UNKNOWN"],
     ["OutSystemsUI", "UNKNOWN"],
     ["System", "UNKNOWN"],
-    ["MOD_DEMO_DatePicker_Lib", "UNKNOWN"],
-    ["MOD_DEMO_Layouts", "UNKNOWN"],
-    ["MOD_X_IS", "IS"],
-    ["MOD_X_ST", "ST"],
-    ["MOD_X_API", "API"],
-    ["MOD_X_api", "UNKNOWN"],
-    ["MOD_X_cs", "UNKNOWN"],
-    ["MOD_X_CS_", "UNKNOWN"],
+    ["APP_DEMO_DatePicker_Lib", "UNKNOWN"],
+    ["APP_DEMO_Layouts", "UNKNOWN"],
+    ["APP_X_IS", "IS"],
+    ["APP_X_ST", "ST"],
+    ["APP_X_API", "API"],
+    ["APP_X_api", "UNKNOWN"],
+    ["APP_X_cs", "UNKNOWN"],
+    ["APP_X_CS_", "UNKNOWN"],
     ["", "UNKNOWN"]
   ])("%s -> %s", (name, layer) => {
     expect(assignLayer(name, rules)).toBe(layer);

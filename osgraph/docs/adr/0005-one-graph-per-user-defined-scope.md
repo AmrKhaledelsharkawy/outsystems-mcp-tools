@@ -29,14 +29,14 @@ Decision:
 ## Amendment (2026-10-30, live) — the live assumption is confirmed: **direct mode**
 
 The "live assumption to verify first" above has now been verified against Service Studio
-11.55.94.65328 with **three** modules open (`demoportal`, `MOD_DEMO_Portal_CW`,
-`MOD_DEMO_CommonLookups_LKP`, the last one in front):
+11.55.94.65328 with **three** modules open (`demoportal`, `APP_DEMO_Portal_CW`,
+`APP_DEMO_CommonLookups_LKP`, the last one in front):
 
 | `input.eSpaceName` | is it the front tab? | ms | result |
 |---|---|---|---|
-| `MOD_DEMO_Portal_CW` | no | 18 865 | ok — screens returned |
+| `APP_DEMO_Portal_CW` | no | 18 865 | ok — screens returned |
 | `demoportal` | no | 9 044 | ok — 37 screens |
-| `MOD_DEMO_Portal_CW` (repeat) | no | 18 116 | ok — stable |
+| `APP_DEMO_Portal_CW` (repeat) | no | 18 116 | ok — stable |
 
 **Any open module is readable by name.** The staged fallback is therefore *not* built, and
 osopener's only job before a rebuild is opening modules — never focusing them.
@@ -45,7 +45,7 @@ Two matching-rules that the same probe settled, and that `rebuild` depends on:
 
 - `eSpaceName` is an **exact, case-sensitive** match against the `name` field `listApps`
   returns (`DemoPortal` fails where `demoportal` succeeds), and it is the *module*
-  name, not the platform name shown in the tab (`MOD_DEMO_Portal_UI` fails). `rebuild` is
+  name, not the platform name shown in the tab (`APP_DEMO_Portal_UI` fails). `rebuild` is
   already correct here: `resolveScopeModules` maps the caller's spelling to the canonical
   `app.name` and only that is passed to the walker (`src/rebuild/rebuild.ts`), so the S6-audit
   F8 case-variant dedupe cannot emit a failing call.

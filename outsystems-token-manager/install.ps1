@@ -15,7 +15,7 @@
 
 .PARAMETER SkipMcpGuard
   Do not install the build-rules reminder hook (os-mcp-guard.sh). That hook names
-  MOD skills (mod-code-review, servicestudio-action-layout, mod-naming-convention)
+  team-specific code review, layout and naming skills
   that are NOT part of this repository; skip it unless you have them.
 
 .PARAMETER DryRun

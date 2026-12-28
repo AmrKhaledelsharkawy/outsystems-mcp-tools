@@ -65,19 +65,19 @@ describe("raw path encoding", () => {
 describe("RawModuleWriter", () => {
   it("writes the given bytes verbatim and reads them back through the manifest", () => {
     const dir = tmp();
-    const w = new RawModuleWriter(dir, "s", "MOD_A_CW");
+    const w = new RawModuleWriter(dir, "s", "APP_A_CW");
     // CRLF, no trailing newline, a BOM-ish leading char: none of it may be normalized.
     const text = "﻿var a = 1;\r\n  var b = 2;";
     w.add({ kind: "Screen", manifestKind: "Screen", call: "getScreen", name: "Login", uiFlow: "MainFlow", text });
     w.add({ kind: "dataModel", manifestKind: "Entity", call: "getDataModel", text: "entities" });
     w.writeManifest({ moduleType: "Reactive", capturedAt: "2026-10-30T12:00:00.000Z", referencedOnlyCount: 3, skipped: [] });
 
-    const onDisk = readFileSync(join(rawModuleDir(dir, "s", "MOD_A_CW"), "Screen", "MainFlow", "Login.txt"), "utf8");
+    const onDisk = readFileSync(join(rawModuleDir(dir, "s", "APP_A_CW"), "Screen", "MainFlow", "Login.txt"), "utf8");
     expect(onDisk).toBe(text);
 
-    const capture = readRawModule(dir, "s", "MOD_A_CW");
+    const capture = readRawModule(dir, "s", "APP_A_CW");
     expect(capture.manifest.schemaVersion).toBe(RAW_SCHEMA_VERSION);
-    expect(capture.manifest.module).toBe("MOD_A_CW");
+    expect(capture.manifest.module).toBe("APP_A_CW");
     expect(capture.manifest.referencedOnlyCount).toBe(3);
     expect(capture.texts.map((t) => [t.kind, t.name, t.uiFlow, t.file])).toEqual([
       ["Screen", "Login", "MainFlow", "Screen/MainFlow/Login.txt"],
@@ -113,12 +113,12 @@ describe("RawModuleWriter", () => {
   it("records requestedAs only when the scope spelled the module differently", () => {
     const dir = tmp();
     for (const [requestedAs, expected] of [
-      ["MOD_A_CW", undefined],
+      ["APP_A_CW", undefined],
       ["mod_a_cw", "mod_a_cw"]
     ] as const) {
-      const w = new RawModuleWriter(dir, "s", "MOD_A_CW");
+      const w = new RawModuleWriter(dir, "s", "APP_A_CW");
       w.writeManifest({ requestedAs, moduleType: "Reactive", capturedAt: "2026-10-30T12:00:00.000Z", referencedOnlyCount: 0, skipped: [] });
-      expect(readRawModule(dir, "s", "MOD_A_CW").manifest.requestedAs).toBe(expected);
+      expect(readRawModule(dir, "s", "APP_A_CW").manifest.requestedAs).toBe(expected);
     }
   });
 });

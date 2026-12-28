@@ -536,7 +536,7 @@ class Prompt(Fake):
     def drawn(self, hwnd):
         return contextlib.nullcontext()
 
-    def main_text(self, hwnd):
+    def main_text(self, hwnd, scale=1):
         return 300, [(100, 20 * i, line) for i, line in enumerate(self.lines)]
 
     def click(self, hwnd, x, y):
@@ -612,6 +612,17 @@ class ConnectTest(unittest.TestCase):
         with mock.patch("time.sleep"):
             result = self.run_connect(Off(), "unused")
         self.assertIn("MCP server", result["reason"])
+
+    def test_token_allowed_without_a_click_is_kept(self):
+        class Already(Asking):
+            def request_token(self, client):
+                return "secret-token"
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch("time.sleep"):
+            path, ui = str(Path(folder) / "token.txt"), Already()
+            result = self.run_connect(ui, path)
+            self.assertEqual((result["status"], result["clicked"], ui.clicks), ("APPROVED", False, []))
+            self.assertEqual(Path(path).read_text(), "secret-token")
 
     def test_nothing_is_requested_off_the_server_or_on_a_dry_run(self):
         for extra in ({"config": {}}, {"apply": False}):

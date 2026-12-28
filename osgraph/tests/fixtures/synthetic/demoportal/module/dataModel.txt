@@ -17,11 +17,11 @@
     var espace = (OutSystems.Model.Data.IServerEntitySignature)eSpace.AddDependency(Services.ModelServices.ParseGlobalKey("SyNtHeTiCsYsTeMaAaAaAa*DeMoKeY00000000000007"));
     // IServerEntitySignature (System)/Group
     var group = (OutSystems.Model.Data.IServerEntitySignature)eSpace.AddDependency(Services.ModelServices.ParseGlobalKey("SyNtHeTiCsYsTeMaAaAaAa*DeMoKeY00000000000008"));
-    // IStaticEntitySignature MOD_DEMO_Common_CW/AlertType
+    // IStaticEntitySignature APP_DEMO_Common_CW/AlertType
     var alertType = (OutSystems.Model.Data.IStaticEntitySignature)eSpace.AddDependency(Services.ModelServices.ParseGlobalKey("SyNtHeTiCcOmMoNaAaAaAa*DeMoKeY00000000000009"));
-    // IStaticEntitySignature MOD_DEMO_Common_CW/ButtonType
+    // IStaticEntitySignature APP_DEMO_Common_CW/ButtonType
     var buttonType = (OutSystems.Model.Data.IStaticEntitySignature)eSpace.AddDependency(Services.ModelServices.ParseGlobalKey("SyNtHeTiCcOmMoNaAaAaAa*DeMoKeY00000000000010"));
-    // IStaticEntitySignature MOD_DEMO_Files_CS/LKP_AttachmentType
+    // IStaticEntitySignature APP_DEMO_Files_CS/LKP_AttachmentType
     var lKP_AttachmentType = (OutSystems.Model.Data.IStaticEntitySignature)eSpace.AddDependency(Services.ModelServices.ParseGlobalKey("SyNtHeTiCfIlEsAaAaAaAa*DeMoKeY00000000000011"));
     // IServerEntitySignature (System)/User
     var user = (OutSystems.Model.Data.IServerEntitySignature)eSpace.AddDependency(Services.ModelServices.ParseGlobalKey("SyNtHeTiCsYsTeMaAaAaAa*DeMoKeY00000000000012"));

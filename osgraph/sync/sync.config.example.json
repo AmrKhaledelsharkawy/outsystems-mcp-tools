@@ -1,14 +1,13 @@
 {
   "reader": "C:/tools/reader/reader.exe",
+  "addonKeyFile": "%LOCALAPPDATA%/reader/studio/token",
   "models": "models",
   "graphDir": "../.osgraph",
   "scopesDir": "../scopes",
   "scope": "my-scope",
-  "environment": "",
+  "environment": "dev.example.com",
+  "environments": ["dev.example.com", "qa.example.com"],
   "skip": "",
   "reportUnscoped": "",
-  "studioPort": 48720,
-  "mcpPort": 41820,
-  "tokenDirs": [],
-  "readerTokenCache": ""
+  "studioPort": 48720
 }

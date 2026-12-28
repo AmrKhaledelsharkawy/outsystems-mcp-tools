@@ -6,6 +6,7 @@ loading, and the only contact with Studio is a TCP connect to its local port tha
 from __future__ import annotations
 
 import ctypes
+import contextlib
 import json
 import os
 import re
@@ -21,7 +22,7 @@ TASK = "osgraph-sync"
 WATCH_TASK = "osgraph-studio-watch"
 CREATE_NO_WINDOW = 0x08000000
 # The only config keys the dashboard keeps. The token keys are deliberately not among them.
-CONFIG_KEYS = ("models", "graphDir", "scope", "skip", "reportUnscoped", "studioPort", "environment")
+CONFIG_KEYS = ("models", "graphDir", "scope", "skip", "reportUnscoped", "studioPort", "environment", "environments")
 
 
 # --- small parsers -----------------------------------------------------------------------------
@@ -115,8 +116,44 @@ class Config:
         return self.values.get("studioPort") or 48720
 
     @property
+    def default_environment(self):
+        return str(self.values.get("environment") or "").lower()
+
+    @property
+    def environments(self):
+        """The hosts to choose from, the config's default first."""
+        hosts = [self.default_environment, *(str(h).lower() for h in self.values.get("environments") or ())]
+        return list(dict.fromkeys(h for h in hosts if h))
+
+    @property
+    def picked(self):
+        """The host the next run syncs: environment.txt, else the default. The same rule as sync.mjs."""
+        try:
+            with open(self.file("environment.txt"), encoding="utf-8-sig") as f:
+                return f.read().strip().lower() or self.default_environment
+        except OSError:
+            return self.default_environment
+
+    def pick(self, host):
+        if host == self.default_environment:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(self.file("environment.txt"))
+            return
+        with open(self.file("environment.txt"), "w", encoding="utf-8") as f:
+            f.write(host + "\n")
+
+    @property
+    def suffix(self):
+        return "" if self.picked == self.default_environment else "-" + self.picked.split(".")[0]
+
+    @property
     def graph(self):
-        return os.path.join(self.home, self.values.get("graphDir") or "", self.values.get("scope") or "")
+        folder = os.path.normpath(os.path.join(self.home, self.values.get("graphDir") or "."))
+        return os.path.join(folder + self.suffix, self.values.get("scope") or "")
+
+    @property
+    def state_file(self):
+        return self.file(f"state{self.suffix}.json")
 
     def file(self, name):
         return os.path.join(self.home, name)
@@ -609,13 +646,18 @@ class Files:
     """Polls every file in the sync folder and keeps the derived history."""
 
     def __init__(self, config):
-        graph = config.graph
         self.config = config
         self.log, self.runs_file = Tail(config.file("sync.log")), Tail(config.file("runs.jsonl"))
         self.parser, self.records, self._n = LogParser(), [], 0
         self.history, self.last_line = [], (None, "")
         self.token_at, self.token_checked = None, 0.0
-        self.state = JsonFile(config.file("state.json"), dict)
+        self.follow()
+
+    def follow(self):
+        """Read the state and graph of the environment that is picked."""
+        graph = self.config.graph
+        self.followed = self.config.picked
+        self.state = JsonFile(self.config.state_file, dict)
         self.meta = JsonFile(os.path.join(graph, "meta.json"), dict)
         self.imported = JsonFile(
             os.path.join(graph, "import.json"),
@@ -624,6 +666,8 @@ class Files:
 
     def poll(self):
         """(snapshot without port and probe, new log lines, whether the log was reset)."""
+        if self.config.picked != self.followed:
+            self.follow()
         log_reset, lines = self.log.read()
         if log_reset:
             self.parser = LogParser()
