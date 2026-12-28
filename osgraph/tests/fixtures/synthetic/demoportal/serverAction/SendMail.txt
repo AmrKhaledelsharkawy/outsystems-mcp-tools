@@ -8,8 +8,8 @@
     sendMail.Description = "SendMail (synthetic)";
     
     var startNode = sendMail.CreateNode<OutSystems.Model.Logic.Nodes.IStartNode>();
-    var mOD_DEMO_Mail_IS = eSpace.References.Named("APP_DEMO_Mail_IS");
-    var iS_SendMail2 = mOD_DEMO_Mail_IS.ServerActions.Named("IS_SendMail");
+    var aPP_DEMO_Mail_IS = eSpace.References.Named("APP_DEMO_Mail_IS");
+    var iS_SendMail2 = aPP_DEMO_Mail_IS.ServerActions.Named("IS_SendMail");
     var iS_SendMail = sendMail.CreateNode<OutSystems.Model.Logic.Nodes.IExecuteServerActionNode>("IS_SendMail");
     iS_SendMail.Action = iS_SendMail2;
     startNode.Target = iS_SendMail;

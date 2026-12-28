@@ -5,9 +5,9 @@
     var signIn2 = signIn.CreateScreen("SignIn");
     signIn2.GetESpace().Roles.ToList().ForEach(x => x.Delete());
     var eSpace = signIn.GetESpace();
-    var mOD_DEMO_Roles = eSpace.References.Named("APP_DEMO_Roles");
-    var mOD_DEMO_PortalUser = mOD_DEMO_Roles.Roles.Named("APP_DEMO_PortalUser");
-    signIn2.Roles.Add(mOD_DEMO_PortalUser);
+    var aPP_DEMO_Roles = eSpace.References.Named("APP_DEMO_Roles");
+    var aPP_DEMO_PortalUser = aPP_DEMO_Roles.Roles.Named("APP_DEMO_PortalUser");
+    signIn2.Roles.Add(aPP_DEMO_PortalUser);
     var anonymous = eSpace.SystemRoles.OfType<OutSystems.Model.Logic.ISystemRole>().Named("Anonymous");
     signIn2.Roles.Add(anonymous);
     signIn2.AnonymousAccess = false; // default value
@@ -56,8 +56,8 @@
     onSignInReady.VerticalPosition = 3200;
 
     var setDateFormat = onReady.CreateNode<OutSystems.Model.Logic.Nodes.IExecuteClientActionNode>("SetDateFormat").ConnectedBelow(onSignInReady, 1829);
-    var mOD_DEMO_Configurations_Lib = eSpace.References.Named("APP_DEMO_Configurations_Lib");
-    var setDateFormat2 = mOD_DEMO_Configurations_Lib.ClientActions.Named("SetDateFormat");
+    var aPP_DEMO_Configurations_Lib = eSpace.References.Named("APP_DEMO_Configurations_Lib");
+    var setDateFormat2 = aPP_DEMO_Configurations_Lib.ClientActions.Named("SetDateFormat");
     setDateFormat.Action = setDateFormat2;
     var dateFormat = setDateFormat2.InputParameters.Named("DateFormat");
     setDateFormat.SetArgumentValue(dateFormat, "\"yyyy-MM-dd\"");
@@ -120,8 +120,8 @@
 
     var layoutSignInInstance = signIn2.CreateWidget<OutSystems.Model.UI.Mobile.Widgets.IMobileBlockInstanceWidget>();
     layoutSignInInstance.CustomStyle = null; // default value
-    var mOD_DEMO_Layouts = eSpace.References.Named("APP_DEMO_Layouts");
-    var demoLayouts = mOD_DEMO_Layouts.MobileFlows.Named("DemoLayouts");
+    var aPP_DEMO_Layouts = eSpace.References.Named("APP_DEMO_Layouts");
+    var demoLayouts = aPP_DEMO_Layouts.MobileFlows.Named("DemoLayouts");
     var layoutSignIn = demoLayouts.Nodes.OfType<OutSystems.Model.UI.Mobile.IMobileBlockSignature>().Named("LayoutSignIn");
     layoutSignInInstance.SourceBlock = layoutSignIn;
     var extendedClass = layoutSignIn.InputParameters.Named("ExtendedClass");
@@ -142,8 +142,8 @@
 
     var otpPanelInstance = placeholderContentWidget.CreateWidget<OutSystems.Model.UI.Mobile.Widgets.IMobileBlockInstanceWidget>();
     otpPanelInstance.CustomStyle = null; // default value
-    var mOD_DEMO_Portal_CW = eSpace.References.Named("APP_DEMO_Portal_CW");
-    var mainFlow2 = mOD_DEMO_Portal_CW.MobileFlows.Named("MainFlow");
+    var aPP_DEMO_Portal_CW = eSpace.References.Named("APP_DEMO_Portal_CW");
+    var mainFlow2 = aPP_DEMO_Portal_CW.MobileFlows.Named("MainFlow");
     var otpPanel = mainFlow2.Nodes.OfType<OutSystems.Model.UI.Mobile.IMobileBlockSignature>().Named("OtpPanel");
     otpPanelInstance.SourceBlock = otpPanel;
     var eventHandler = otpPanelInstance.EventHandlers.FirstOrDefault(e => e.Event.Name == "ShowErrorEvent");

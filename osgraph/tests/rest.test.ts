@@ -73,9 +73,9 @@ const EXPOSED = `(OutSystems.Model.IESpace eSpace) => {
     var id = getOrder.CreateInputParameter("Id");
     var startNode = getOrder.CreateNode<OutSystems.Model.Logic.Nodes.IStartNode>();
     // Real Studio text declares each lookup ONCE, in the first method that uses it; later methods reuse the var.
-    var mOD_DEMO_Orders_BL = eSpace.References.Named("APP_DEMO_Orders_BL");
-    var mOD_DEMO_Orders_CS = eSpace.References.Named("APP_DEMO_Orders_CS");
-    var bL_GetOrder2 = mOD_DEMO_Orders_BL.ServerActions.Named("BL_GetOrder");
+    var aPP_DEMO_Orders_BL = eSpace.References.Named("APP_DEMO_Orders_BL");
+    var aPP_DEMO_Orders_CS = eSpace.References.Named("APP_DEMO_Orders_CS");
+    var bL_GetOrder2 = aPP_DEMO_Orders_BL.ServerActions.Named("BL_GetOrder");
     var bL_GetOrder = getOrder.CreateNode<OutSystems.Model.Logic.Nodes.IExecuteServerActionNode>("BL_GetOrder").ConnectedBelow(startNode);
     bL_GetOrder.Action = bL_GetOrder2;
     var endNode = getOrder.CreateNode<OutSystems.Model.Logic.Nodes.IEndNode>().ConnectedBelow(bL_GetOrder);
@@ -83,7 +83,7 @@ const EXPOSED = `(OutSystems.Model.IESpace eSpace) => {
     var createOrder = ordersAPI.CreateAction("CreateOrder");
     createOrder.HTTPMethod = ServiceStudio.Plugin.RESTService.Enumerations.HTTPMethod.POST;
     var startNode2 = createOrder.CreateNode<OutSystems.Model.Logic.Nodes.IStartNode>();
-    var cS_GetTypeId2 = mOD_DEMO_Orders_CS.ServerActions.Named("CS_GetTypeId");
+    var cS_GetTypeId2 = aPP_DEMO_Orders_CS.ServerActions.Named("CS_GetTypeId");
     var cS_GetTypeId = createOrder.CreateNode<OutSystems.Model.Logic.Nodes.IExecuteServerActionNode>("CS_GetTypeId").ConnectedBelow(startNode2);
     cS_GetTypeId.Action = cS_GetTypeId2;
     var endNode2 = createOrder.CreateNode<OutSystems.Model.Logic.Nodes.IEndNode>().ConnectedBelow(cS_GetTypeId);
@@ -125,8 +125,8 @@ const BL_TEXT = `(OutSystems.Model.IESpace eSpace) => {
     /*** creating IServerAction 'BL_GetOrder' ***/
     var bL_GetOrder = eSpace.CreateServerAction("BL_GetOrder");
     var startNode = bL_GetOrder.CreateNode<OutSystems.Model.Logic.Nodes.IStartNode>();
-    var mOD_DEMO_Payments_IS = eSpace.References.Named("APP_DEMO_Payments_IS");
-    var iS_Charge = mOD_DEMO_Payments_IS.ServiceActions.Named("IS_Charge");
+    var aPP_DEMO_Payments_IS = eSpace.References.Named("APP_DEMO_Payments_IS");
+    var iS_Charge = aPP_DEMO_Payments_IS.ServiceActions.Named("IS_Charge");
     var pay = bL_GetOrder.CreateNode<OutSystems.Model.Logic.Nodes.IExecuteServerActionNode>("Pay");
     pay.Action = iS_Charge;
 }`;
@@ -180,7 +180,7 @@ describe("splitIntegrations", () => {
     expect(methods[0].text).not.toContain(`("CS_GetTypeId")`.concat(".Connected"));
     // CreateOrder never declares the CS reference itself (GetOrder did): it still gets it as context.
     expect(methods[1].text).toContain("CS_GetTypeId");
-    expect(methods[1].text).toContain('var mOD_DEMO_Orders_CS = eSpace.References.Named("APP_DEMO_Orders_CS")');
+    expect(methods[1].text).toContain('var aPP_DEMO_Orders_CS = eSpace.References.Named("APP_DEMO_Orders_CS")');
     expect(methods[1].text).not.toContain('CreateAction("GetOrder")');
     expect(methods[2].text).toContain("CreateOnAuthenticationCallback");
   });

@@ -31,8 +31,8 @@
     
     var layoutMainInstance = help2.CreateWidget<OutSystems.Model.UI.Mobile.Widgets.IMobileBlockInstanceWidget>();
     layoutMainInstance.CustomStyle = null; // default value
-    var mOD_DEMO_Layouts = eSpace.References.Named("APP_DEMO_Layouts");
-    var demoLayouts = mOD_DEMO_Layouts.MobileFlows.Named("DemoLayouts");
+    var aPP_DEMO_Layouts = eSpace.References.Named("APP_DEMO_Layouts");
+    var demoLayouts = aPP_DEMO_Layouts.MobileFlows.Named("DemoLayouts");
     var layoutMain = demoLayouts.Nodes.OfType<OutSystems.Model.UI.Mobile.IMobileBlockSignature>().Named("LayoutMain");
     layoutMainInstance.SourceBlock = layoutMain;
     var hasFixedHeader = layoutMain.InputParameters.Named("HasFixedHeader");

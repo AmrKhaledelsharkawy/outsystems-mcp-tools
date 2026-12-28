@@ -18,13 +18,13 @@ const N = "OutSystems.Model.Logic.Nodes";
 const groups: string[][] = [
   [`var startNode = phoneLogin.CreateNode<${N}.IStartNode>();`],
   [
-    `var mOD_DEMO_Auth_CS = eSpace.References.Named("APP_DEMO_Auth_CS");`,
-    `var getLoginUrl2 = mOD_DEMO_Auth_CS.ServerActions.Named("GetLoginUrl");`,
+    `var aPP_DEMO_Auth_CS = eSpace.References.Named("APP_DEMO_Auth_CS");`,
+    `var getLoginUrl2 = aPP_DEMO_Auth_CS.ServerActions.Named("GetLoginUrl");`,
     `var getLoginUrl = phoneLogin.CreateNode<${N}.IExecuteServerActionNode>("GetLoginUrl");`,
     `getLoginUrl.Action = getLoginUrl2;`
   ],
   [
-    `var checkSession2 = mOD_DEMO_Auth_CS.ServerActions.Named("CheckSession");`,
+    `var checkSession2 = aPP_DEMO_Auth_CS.ServerActions.Named("CheckSession");`,
     `var checkSession = phoneLogin.CreateNode<${N}.IExecuteServerActionNode>("CheckSession");`,
     `checkSession.Action = checkSession2;`
   ],
