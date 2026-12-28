@@ -114,7 +114,7 @@ describe("RawModuleWriter", () => {
     const dir = tmp();
     for (const [requestedAs, expected] of [
       ["APP_A_CW", undefined],
-      ["mod_a_cw", "mod_a_cw"]
+      ["app_a_cw", "app_a_cw"]
     ] as const) {
       const w = new RawModuleWriter(dir, "s", "APP_A_CW");
       w.writeManifest({ requestedAs, moduleType: "Reactive", capturedAt: "2026-10-30T12:00:00.000Z", referencedOnlyCount: 0, skipped: [] });

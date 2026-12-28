@@ -64,10 +64,10 @@ describe("graphStatus", () => {
 
   it("reports per-module facts, an old-schema capture, a missing module and scope totals", async () => {
     const made = makeCtx();
-    defineDemo(made, ["Mod_B", "Mod_A", "Mod_Missing"]);
+    defineDemo(made, ["App_B", "App_A", "App_Missing"]);
     const g = made.config.graphDir;
-    writeManifest(g, "demo", "Mod_A", v2({ skipped: [{ kind: "Screen", name: "S", reason: "r" }] }));
-    writeManifest(g, "demo", "Mod_B", v1());
+    writeManifest(g, "demo", "App_A", v2({ skipped: [{ kind: "Screen", name: "S", reason: "r" }] }));
+    writeManifest(g, "demo", "App_B", v1());
     writeFileSync(join(g, "demo", "graph.json"), "{}");
     writeFileSync(join(g, "demo", "meta.json"), JSON.stringify({ rebuiltAt: "2026-11-02T00:00:00.000Z", scope: "demo", skippedCount: 2 }));
 
@@ -77,7 +77,7 @@ describe("graphStatus", () => {
     expect(r.snapshot).toEqual({ present: true, builtAt: "2026-11-02T00:00:00.000Z", stagedFrom: null, stagedTo: null });
     expect(r.modules).toEqual([
       {
-        module: "Mod_A",
+        module: "App_A",
         capturedAt: "2026-11-01T10:00:00.000Z",
         moduleVersion: "3.4",
         moduleVersionReason: null,
@@ -85,7 +85,7 @@ describe("graphStatus", () => {
         referencedOnlyCount: 2
       },
       {
-        module: "Mod_B",
+        module: "App_B",
         capturedAt: "2026-10-01T08:00:00.000Z",
         moduleVersion: "unknown",
         moduleVersionReason: "OLD_SCHEMA",
@@ -96,7 +96,7 @@ describe("graphStatus", () => {
     expect(r.completeness).toEqual({
       scopeModuleCount: 3,
       capturedModuleCount: 2,
-      missingModules: ["Mod_Missing"],
+      missingModules: ["App_Missing"],
       complete: false,
       totalSkipped: 2,
       totalReferencedOnly: 3
@@ -107,8 +107,8 @@ describe("graphStatus", () => {
   it("a schema-2 capture whose listing had no version reads unknown with its reason", () => {
     const made = makeCtx();
     const g = made.config.graphDir;
-    writeManifest(g, "demo", "Mod_A", v2({ moduleVersion: null, moduleKey: null, moduleIdentityReason: "NOT_IN_LISTING" }));
-    const r = computeGraphStatus(g, "demo", ["Mod_A"]);
+    writeManifest(g, "demo", "App_A", v2({ moduleVersion: null, moduleKey: null, moduleIdentityReason: "NOT_IN_LISTING" }));
+    const r = computeGraphStatus(g, "demo", ["App_A"]);
     expect(r.modules[0]).toMatchObject({ moduleVersion: "unknown", moduleVersionReason: "NOT_IN_LISTING" });
     expect(r.completeness.complete).toBe(true);
   });
@@ -116,19 +116,19 @@ describe("graphStatus", () => {
   it("matches a scope spelling to the canonical module through requestedAs", () => {
     const made = makeCtx();
     const g = made.config.graphDir;
-    writeManifest(g, "demo", "Mod_A", v2({ requestedAs: "mod_a" }));
-    const r = computeGraphStatus(g, "demo", ["mod_a"]);
+    writeManifest(g, "demo", "App_A", v2({ requestedAs: "app_a" }));
+    const r = computeGraphStatus(g, "demo", ["app_a"]);
     expect(r.completeness.missingModules).toEqual([]);
-    expect(r.modules.map((m) => m.module)).toEqual(["Mod_A"]);
+    expect(r.modules.map((m) => m.module)).toEqual(["App_A"]);
   });
 
   it("no snapshot and no captures: absent snapshot, every scope module missing", async () => {
     const made = makeCtx();
-    defineDemo(made, ["Mod_A"]);
+    defineDemo(made, ["App_A"]);
     const res = await call<GraphStatusResult>("graphStatus", { scope: "demo" }, made.ctx);
     expect(res.error).toBeUndefined();
     expect(res.result?.snapshot).toEqual({ present: false, builtAt: null, stagedFrom: null, stagedTo: null });
-    expect(res.result?.completeness.missingModules).toEqual(["Mod_A"]);
+    expect(res.result?.completeness.missingModules).toEqual(["App_A"]);
   });
 
   it("reports staged bounds and lists unusable manifests without failing", () => {
@@ -139,30 +139,30 @@ describe("graphStatus", () => {
       join(g, "demo", "meta.json"),
       JSON.stringify({ rebuiltAt: "2026-11-05T00:00:00.000Z", scope: "demo", skippedCount: 0, stagedFrom: "2026-11-01T00:00:00.000Z", stagedTo: "2026-11-04T00:00:00.000Z" })
     );
-    writeManifest(g, "demo", "Mod_A", v2());
-    writeManifest(g, "demo", "Mod_Odd", v2({ schemaVersion: 99 }));
-    const bad = join(g, "demo", "raw", "Mod_Bad");
+    writeManifest(g, "demo", "App_A", v2());
+    writeManifest(g, "demo", "App_Odd", v2({ schemaVersion: 99 }));
+    const bad = join(g, "demo", "raw", "App_Bad");
     mkdirSync(bad, { recursive: true });
     writeFileSync(join(bad, "manifest.json"), "{not json");
-    const r = computeGraphStatus(g, "demo", ["Mod_A", "Mod_Odd"]);
+    const r = computeGraphStatus(g, "demo", ["App_A", "App_Odd"]);
     expect(r.snapshot).toMatchObject({ stagedFrom: "2026-11-01T00:00:00.000Z", stagedTo: "2026-11-04T00:00:00.000Z" });
     expect(r.captureProblems).toEqual([
-      { directory: "Mod_Bad", reason: "MANIFEST_UNREADABLE" },
-      { directory: "Mod_Odd", reason: "RAW_SCHEMA_MISMATCH" }
+      { directory: "App_Bad", reason: "MANIFEST_UNREADABLE" },
+      { directory: "App_Odd", reason: "RAW_SCHEMA_MISMATCH" }
     ]);
-    expect(r.completeness.missingModules).toEqual(["Mod_Odd"]);
+    expect(r.completeness.missingModules).toEqual(["App_Odd"]);
   });
 
   it("is read-only: writes nothing", async () => {
     const made = makeCtx();
-    defineDemo(made, ["Mod_A"]);
-    writeManifest(made.config.graphDir, "demo", "Mod_A", v2());
+    defineDemo(made, ["App_A"]);
+    writeManifest(made.config.graphDir, "demo", "App_A", v2());
     const before = snapshotFiles(made.config.graphDir);
     const first = await call("graphStatus", { scope: "demo" }, made.ctx);
     const second = await call("graphStatus", { scope: "demo" }, made.ctx);
     expect(JSON.stringify(first)).toBe(JSON.stringify(second)); // stable JSON
     expect(snapshotFiles(made.config.graphDir)).toEqual(before);
-    expect(readFileSync(join(made.config.scopesDir, "demo.json"), "utf8")).toContain("Mod_A");
+    expect(readFileSync(join(made.config.scopesDir, "demo.json"), "utf8")).toContain("App_A");
   });
 
   it("answers an unknown scope and a bad input in the normal envelope", async () => {
@@ -176,10 +176,10 @@ describe("graphStatus", () => {
 
   it("formats a plain-text report that names missing modules", () => {
     const made = makeCtx();
-    writeManifest(made.config.graphDir, "demo", "Mod_B", v1());
-    const text = formatGraphStatus(computeGraphStatus(made.config.graphDir, "demo", ["Mod_B", "Mod_Gone"]));
+    writeManifest(made.config.graphDir, "demo", "App_B", v1());
+    const text = formatGraphStatus(computeGraphStatus(made.config.graphDir, "demo", ["App_B", "App_Gone"]));
     expect(text).toContain("INCOMPLETE");
-    expect(text).toContain("NO CAPTURE  Mod_Gone");
+    expect(text).toContain("NO CAPTURE  App_Gone");
     expect(text).toContain("version unknown (OLD_SCHEMA)");
   });
 

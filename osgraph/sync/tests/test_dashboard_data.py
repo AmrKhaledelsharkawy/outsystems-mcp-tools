@@ -80,25 +80,25 @@ class Parsers(unittest.TestCase):
 class Log(unittest.TestCase):
     def test_line_shapes(self):
         runs = parse(
-            "starting from 2026-01-01T00:00:00.000Z", "note: not in scope: Mod_X_CW, Mod_Y_CW",
-            "pulling 2: Mod_A_BL, App_One", "importing", SUMMARY, "rebuilt: Mod_A_BL, App_One",
+            "starting from 2026-01-01T00:00:00.000Z", "note: not in scope: App_X_CW, App_Y_CW",
+            "pulling 2: App_A_BL, App_One", "importing", SUMMARY, "rebuilt: App_A_BL, App_One",
             "no changes", "skip: 3 changed, but no token.txt is accepted by Studio",
-            "FAILED: old, form", "pulling 1: Mod_A_BL", "FAILED (2): new: form",
-            "dry run: 0 changed: -", "dry run: 2 changed: Mod_A_BL, Mod_B_CS", "something unknown")
+            "FAILED: old, form", "pulling 1: App_A_BL", "FAILED (2): new: form",
+            "dry run: 0 changed: -", "dry run: 2 changed: App_A_BL, App_B_CS", "something unknown")
         self.assertEqual([r.result for r in runs],
                          ["rebuilt", "no-changes", "skipped", "failed", "failed", "dry-run", "dry-run"])
         rebuilt, nothing, skipped, old, new, dry0, dry2 = runs
-        self.assertEqual([m.name for m in rebuilt.modules], ["Mod_A_BL", "App_One"])
-        self.assertEqual(rebuilt.unscoped, ["Mod_X_CW", "Mod_Y_CW"])
+        self.assertEqual([m.name for m in rebuilt.modules], ["App_A_BL", "App_One"])
+        self.assertEqual(rebuilt.unscoped, ["App_X_CW", "App_Y_CW"])
         self.assertEqual(rebuilt.counts["flow nodes"], 1100)
         self.assertEqual((nothing.counts, nothing.modules), ({}, []))
         self.assertEqual(skipped.reason, "3 changed, but no token.txt is accepted by Studio")
         self.assertEqual((old.exit, old.error), ("", "old, form"))
-        self.assertEqual((new.exit, new.error, [m.name for m in new.modules]), ("2", "new: form", ["Mod_A_BL"]))
+        self.assertEqual((new.exit, new.error, [m.name for m in new.modules]), ("2", "new: form", ["App_A_BL"]))
         self.assertEqual((dry0.modules, len(dry2.modules), dry2.dry_run), ([], 2, True))
 
     def test_overlapping_skip_keeps_the_running_details(self):
-        skipped, rebuilt = parse(SUMMARY, "skip: a run is already in progress", "rebuilt: Mod_A_BL")
+        skipped, rebuilt = parse(SUMMARY, "skip: a run is already in progress", "rebuilt: App_A_BL")
         self.assertEqual((skipped.summary, rebuilt.summary), ("", SUMMARY))
 
     def test_odd_lines(self):
@@ -165,13 +165,13 @@ class Files(unittest.TestCase):
     def test_records(self):
         files = self.files()
         self.assertEqual(files.poll()[0].runs, [])  # nothing there at all
-        self.write("runs.jsonl", record(1, modules=[{"name": "Mod_A_BL", "application": "App_One",
+        self.write("runs.jsonl", record(1, modules=[{"name": "App_A_BL", "application": "App_One",
                                                      "at": "2026-01-31T12:05:01.4970000+02:00"}, {"bad": 1}, 7])
                    + "\n{broken\n[1]\n" + '{"v":9,"result":"strange"}\n' + record(2, "no-changes")[:20])
         runs = files.poll()[0].runs
         self.assertEqual([r.result for r in runs], ["strange", "rebuilt"])
         self.assertIsNone(runs[0].when)
-        self.assertEqual([(m.name, m.application, m.at.hour) for m in runs[1].modules], [("Mod_A_BL", "App_One", 12)])
+        self.assertEqual([(m.name, m.application, m.at.hour) for m in runs[1].modules], [("App_A_BL", "App_One", 12)])
         self.assertEqual(runs[1].duration, timedelta(seconds=30))
         self.write("runs.jsonl", record(2, "no-changes")[20:] + "\n", "a")
         self.assertEqual(files.poll()[0].runs[0].result, "no-changes")
@@ -192,10 +192,10 @@ class Files(unittest.TestCase):
 
     def test_json_files(self):
         files = self.files()
-        self.write("g/s/import.json", json.dumps({"modules": [{"module": "Mod_A_BL", "cached": False},
-                                                              {"module": "Mod_B_CS", "cached": True}]}))
+        self.write("g/s/import.json", json.dumps({"modules": [{"module": "App_A_BL", "cached": False},
+                                                              {"module": "App_B_CS", "cached": True}]}))
         self.write("state.json", '{"lastCheck": "x"}')
-        self.assertEqual(files.poll()[0].imported, {"Mod_A_BL": True, "Mod_B_CS": False})
+        self.assertEqual(files.poll()[0].imported, {"App_A_BL": True, "App_B_CS": False})
         self.write("state.json", '{"lastCh')
         self.assertEqual(files.poll()[0].state, {"lastCheck": "x"})
 
@@ -235,14 +235,14 @@ class History(unittest.TestCase):
 
     def test_modules_and_search(self):
         mods = lambda *names: {"modules": [{"name": n, "application": "App_One"} for n in names]}
-        runs = self.runs(("rebuilt", mods("Mod_A_BL")), ("rebuilt", mods("Mod_A_BL", "Mod_B_CS")),
-                         ("failed", mods("Mod_C_SL", "Mod_A_BL")))
-        rows = {r.name: r for r in d.module_rows(runs, {"Mod_A_BL": "2026-01-31T10:00:00Z", "Gone": "x"},
-                                                 {"Mod_A_BL": True, "Mod_D_CS": False})}
-        self.assertEqual({n: r.times for n, r in rows.items()}, {"Mod_A_BL": 2, "Mod_B_CS": 1, "Mod_D_CS": 0})
-        self.assertEqual(rows["Mod_A_BL"].last, runs[1].ended)
-        self.assertEqual((rows["Mod_A_BL"].application, rows["Mod_A_BL"].rerendered), ("App_One", True))
-        self.assertEqual([m.name for m in d.matching(runs[1], " mod_b ")], ["Mod_B_CS"])
+        runs = self.runs(("rebuilt", mods("App_A_BL")), ("rebuilt", mods("App_A_BL", "App_B_CS")),
+                         ("failed", mods("App_C_SL", "App_A_BL")))
+        rows = {r.name: r for r in d.module_rows(runs, {"App_A_BL": "2026-01-31T10:00:00Z", "Gone": "x"},
+                                                 {"App_A_BL": True, "App_D_CS": False})}
+        self.assertEqual({n: r.times for n, r in rows.items()}, {"App_A_BL": 2, "App_B_CS": 1, "App_D_CS": 0})
+        self.assertEqual(rows["App_A_BL"].last, runs[1].ended)
+        self.assertEqual((rows["App_A_BL"].application, rows["App_A_BL"].rerendered), ("App_One", True))
+        self.assertEqual([m.name for m in d.matching(runs[1], " app_b ")], ["App_B_CS"])
         self.assertEqual(d.today_stats(runs, runs[0].when),
                          {"runs": 3, "rebuilt": 2, "modules": 2, "failed": 1, "skipped": 0})
 
