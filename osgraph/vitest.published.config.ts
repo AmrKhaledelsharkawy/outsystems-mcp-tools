@@ -15,6 +15,8 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
+    // Hosted Windows runners stall for seconds now and then: a 65 ms test once exceeded the default 5 s.
+    testTimeout: 30_000,
     include: [
       "tests/accuracy.gate.test.ts",
       "tests/audit.test.ts",
