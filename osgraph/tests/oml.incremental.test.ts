@@ -141,3 +141,15 @@ describe("header batches", () => {
     expect(await w.import(["APP_DEMO_A_BL", "APP_DEMO_B_BL"], { run })).toMatchObject({ written: true, failed: [] });
   });
 });
+
+describe("read order", () => {
+  it("reads the largest file first and still builds in scope order", async () => {
+    const w = new Workspace();
+    w.put("small.oml", { name: "APP_DEMO_A_BL" });
+    w.put("large.oml", { name: "APP_DEMO_B_BL", padding: "x".repeat(5000) });
+    w.put("middle.oml", { name: "APP_DEMO_C_BL", padding: "x".repeat(500) });
+    const result = await w.import(["APP_DEMO_A_BL", "APP_DEMO_B_BL", "APP_DEMO_C_BL"]);
+    expect(w.queried()).toEqual(["large.oml", "middle.oml", "small.oml"]);
+    expect(result.modules.map((m) => m.module)).toEqual(["APP_DEMO_A_BL", "APP_DEMO_B_BL", "APP_DEMO_C_BL"]);
+  });
+});

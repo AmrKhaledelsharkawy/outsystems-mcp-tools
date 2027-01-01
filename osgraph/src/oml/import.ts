@@ -434,7 +434,11 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
     }
     log(`import-oml: ${++done}/${usable.length} ${module}${failures > 0 ? ` (${failures} failed)` : ""}`);
   };
-  await mapLimit(usable, options.parallel ?? 4, (module) => capture(module, false));
+  // Largest file first, so a long read does not start last and run on alone. The order only affects timing:
+  // results are put back in scope order below.
+  const size = new Map(usable.map((m) => [m, statSync(found.get(m)![0].file).size]));
+  const bySize = [...usable].sort((a, b) => size.get(b)! - size.get(a)!);
+  await mapLimit(bySize, options.parallel ?? 4, (module) => capture(module, false));
   // one at a time: the usual cause is too many large modules loaded at once
   for (const module of timedOut) await capture(module, true);
 
