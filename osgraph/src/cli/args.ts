@@ -27,6 +27,7 @@ export const USAGE = `osgraph — MCP server and offline tools
 reextract options:
   --scope <name>     required; the scope to re-extract
   --graph-dir <dir>  override OSGRAPH_GRAPH_DIR
+  --no-build-cache   extract every module again; do not read or write <graphDir>/<scope>/build-cache/
   --json             print the full result as JSON instead of a summary
   --quiet            no per-module progress on stderr
 
@@ -36,7 +37,8 @@ import-oml options:
   --reader <path>    required; absolute path of the model-reader executable (not bundled)
   --out <dir>        graph directory to write (default <graphDir>/_oml); query it with --graph-dir
   --dry-run          report additions, changes, missing and duplicate modules; write nothing
-  --allow-partial    write the graph although some scope modules have no file
+  --allow-partial    write the graph although some scope modules have no file; it names them as missing
+  --no-build-cache   extract every module again (also OSGRAPH_BUILD_CACHE=off)
   --json             print the full result as JSON
   Exit code 1 when nothing was written (except with --dry-run).
 

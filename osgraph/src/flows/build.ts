@@ -7,13 +7,15 @@
  * reproduces a live rebuild" true by construction instead of by test: there is no second
  * implementation to drift from the first.
  *
- * Pure except for reading `raw/`: no token, no Service Studio, no clock of its own (`builtAt` is
- * passed in), so two builds over the same capture are byte-identical.
+ * Pure: no token, no Service Studio, no clock of its own (`builtAt` is passed in), so two builds over the
+ * same capture are byte-identical. The artifact is assembled from one rendered part per module, because a
+ * part depends on that module's capture alone and can be reused (ADR-0019).
  */
 import type { ElementKind } from "../extract/types.js";
 import { isUnknownNodeType } from "./nodeKinds.js";
 import { parseElementFlows } from "./parse.js";
-import { RawCaptureError, readRawModule, type RawManifestEntry, type RawModuleCapture } from "../rebuild/raw.js";
+import { canonicalJson } from "../graph/io.js";
+import type { RawManifestEntry, RawModuleCapture } from "../rebuild/raw.js";
 import type { Binding, FlowAction, FlowParseError, ModuleFlows } from "./types.js";
 
 /** Bumped when `FlowsArtifact`'s shape changes incompatibly; an older artifact is treated as stale. */
@@ -113,78 +115,71 @@ export function buildModuleFlows(capture: RawModuleCapture): ModuleFlows {
   };
 }
 
-export interface BuildScopeFlowsOptions {
-  graphDir: string;
-  scope: string;
-  /**
-   * Modules in the order they should appear, which must be the **scope's** order so a finalize and
-   * a `reextract` produce byte-identical artifacts.
-   */
-  modules: string[];
-  builtAt: string;
-  graphRebuiltAt: string | null;
-  /** Modules already found to have no usable capture: recorded, not read again. */
-  absent?: FlowsArtifact["missingCaptures"];
-  /** Injectable for tests; defaults to reading `raw/` from disk. */
-  readCapture?: (graphDir: string, scope: string, module: string) => RawModuleCapture;
+/** What the artifact's totals need to know about one module's flows. */
+export type FlowsPartSummary = Omit<ModuleFlowsSummary, "capturedAt"> & { unknownNodeTypes: string[] };
+
+export function summarizeModuleFlows(flows: ModuleFlows): FlowsPartSummary {
+  return {
+    module: flows.module,
+    flowActionCount: flows.flowActionCount,
+    flowNodeCount: flows.flowNodeCount,
+    bindingCount: flows.bindings.length,
+    unknownNodeCount: flows.unknownNodeCount,
+    parseErrorCount: flows.parseErrors.length,
+    unknownNodeTypes: flows.unknownNodeTypes
+  };
 }
 
-/**
- * Builds the whole-scope artifact. A module with no usable raw capture is recorded in
- * `missingCaptures` and contributes nothing — the artifact must never look complete when it is not,
- * and `getFlow` on such a module then reports a gap rather than "this element has no flows".
- */
-export function buildScopeFlows(options: BuildScopeFlowsOptions): FlowsArtifact {
-  const read = options.readCapture ?? readRawModule;
-  const modules: ModuleFlows[] = [];
-  const perModule: ModuleFlowsSummary[] = [];
-  const missingCaptures: FlowsArtifact["missingCaptures"] = [...(options.absent ?? [])];
-  const unknownNodeTypes = new Set<string>();
+/** One element of the artifact's `modules`, indented for its place there. A JSON string holds no raw line break. */
+export function moduleFlowsPart(flows: ModuleFlows): Buffer {
+  return Buffer.from(canonicalJson(flows).trimEnd().replaceAll("\n", "\n    "), "utf8");
+}
 
-  const seen = new Set<string>(missingCaptures.map((m) => m.module.toLowerCase()));
-  for (const name of options.modules) {
-    const key = name.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    let capture: RawModuleCapture;
-    try {
-      capture = read(options.graphDir, options.scope, name);
-    } catch (err) {
-      missingCaptures.push({
-        module: name,
-        code: err instanceof RawCaptureError ? err.code : "RAW_READ_FAILED",
-        message: err instanceof Error ? err.message : String(err)
-      });
-      continue;
-    }
-    const flows = buildModuleFlows(capture);
-    modules.push(flows);
-    for (const t of flows.unknownNodeTypes) unknownNodeTypes.add(t);
-    perModule.push({
-      module: flows.module,
-      capturedAt: capture.manifest.capturedAt,
-      flowActionCount: flows.flowActionCount,
-      flowNodeCount: flows.flowNodeCount,
-      bindingCount: flows.bindings.length,
-      unknownNodeCount: flows.unknownNodeCount,
-      parseErrorCount: flows.parseErrors.length
-    });
-  }
+export interface AssembleFlowsOptions {
+  scope: string;
+  builtAt: string;
+  graphRebuiltAt: string | null;
+  /**
+   * In the order they should appear, which must be the **scope's** order so two builds of one capture
+   * produce byte-identical artifacts.
+   */
+  modules: Array<{ capturedAt: string; summary: FlowsPartSummary; part: Buffer }>;
+  /**
+   * Modules with no usable raw capture. They contribute nothing and are named: the artifact must never look
+   * complete when it is not, and `getFlow` on such a module then reports a gap rather than "no flows".
+   */
+  missingCaptures: FlowsArtifact["missingCaptures"];
+}
 
-  const sum = (pick: (m: ModuleFlows) => number): number => modules.reduce((n, m) => n + pick(m), 0);
-  return {
+/** The artifact without its `modules`, and the whole file as pieces equal to `canonicalJson(artifact)`. */
+export function assembleFlows(options: AssembleFlowsOptions): { totals: Omit<FlowsArtifact, "modules">; content: Array<string | Buffer> } {
+  const { modules } = options;
+  const sum = (pick: (m: FlowsPartSummary) => number): number => modules.reduce((n, m) => n + pick(m.summary), 0);
+  const totals: Omit<FlowsArtifact, "modules"> = {
     schemaVersion: FLOWS_SCHEMA_VERSION,
     scope: options.scope,
     builtAt: options.builtAt,
     graphRebuiltAt: options.graphRebuiltAt,
     flowActionCount: sum((m) => m.flowActionCount),
     flowNodeCount: sum((m) => m.flowNodeCount),
-    bindingCount: sum((m) => m.bindings.length),
+    bindingCount: sum((m) => m.bindingCount),
     unknownNodeCount: sum((m) => m.unknownNodeCount),
-    parseErrorCount: sum((m) => m.parseErrors.length),
-    unknownNodeTypes: [...unknownNodeTypes].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
-    perModule,
-    missingCaptures,
-    modules
+    parseErrorCount: sum((m) => m.parseErrorCount),
+    unknownNodeTypes: [...new Set(modules.flatMap((m) => m.summary.unknownNodeTypes))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    perModule: modules.map(({ capturedAt, summary }) => {
+      const { unknownNodeTypes: _types, ...counts } = summary;
+      void _types;
+      return { ...counts, capturedAt };
+    }),
+    missingCaptures: options.missingCaptures
   };
+  const empty = canonicalJson({ ...totals, modules: [] });
+  if (modules.length === 0) return { totals, content: [empty] };
+  // Two spaces of indent and no quote before it: only the top-level key can match.
+  const slot = '\n  "modules": [';
+  const at = empty.indexOf(`${slot}]`) + slot.length;
+  const content: Array<string | Buffer> = [empty.slice(0, at)];
+  modules.forEach(({ part }, i) => content.push(i === 0 ? "\n    " : ",\n    ", part));
+  content.push(`\n  ${empty.slice(at)}`);
+  return { totals, content };
 }

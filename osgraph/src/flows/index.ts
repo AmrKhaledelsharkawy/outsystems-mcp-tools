@@ -10,10 +10,12 @@ export {
 export { callArguments, literalValue, splitArguments, tokenize, type CodeItem, type CodeStatement } from "./statements.js";
 export {
   FLOWS_SCHEMA_VERSION,
+  assembleFlows,
   buildModuleFlows,
-  buildScopeFlows,
-  type BuildScopeFlowsOptions,
+  moduleFlowsPart,
+  summarizeModuleFlows,
   type FlowsArtifact,
+  type FlowsPartSummary,
   type ModuleFlowsSummary
 } from "./build.js";
 export { FLOWS_FILE, flowsPath, readFlowsState, requireFlows, writeFlows, type FlowsState } from "./io.js";

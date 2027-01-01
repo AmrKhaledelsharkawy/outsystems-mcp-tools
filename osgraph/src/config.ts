@@ -19,11 +19,14 @@ export interface OsgraphConfig {
   scopesDir: string;
   /** Graphify executable used by `queryPath` (ADR-0003: pinned, never `install`/`hook install`). */
   graphifyBin: string;
+  /** Reuse the extraction of unchanged captures (ADR-0019). `OSGRAPH_BUILD_CACHE=off` turns it off. */
+  buildCache: boolean;
 }
 
 export const ENV_GRAPH_DIR = "OSGRAPH_GRAPH_DIR";
 export const ENV_SCOPES_DIR = "OSGRAPH_SCOPES_DIR";
 export const ENV_GRAPHIFY_BIN = "OSGRAPH_GRAPHIFY_BIN";
+export const ENV_BUILD_CACHE = "OSGRAPH_BUILD_CACHE";
 
 export interface LoadConfigOptions {
   /** Defaults to `process.cwd()`. */
@@ -49,6 +52,7 @@ export function loadConfig(env: Env, options: LoadConfigOptions = {}): OsgraphCo
     scopesDir:
       nonEmpty(env[ENV_SCOPES_DIR]) ??
       (exists(join(cwd, "osgraph")) ? join(cwd, "osgraph", "scopes") : join(cwd, "scopes")),
-    graphifyBin: nonEmpty(env[ENV_GRAPHIFY_BIN]) ?? "graphify"
+    graphifyBin: nonEmpty(env[ENV_GRAPHIFY_BIN]) ?? "graphify",
+    buildCache: nonEmpty(env[ENV_BUILD_CACHE])?.toLowerCase() !== "off"
   };
 }

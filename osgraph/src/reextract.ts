@@ -13,17 +13,16 @@
  */
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { extractModule, type ExtractedModule } from "./extract/index.js";
-import { addSettings, parseSettings, type SettingsFile, type TextOwner } from "./extract/settings.js";
-import { buildScopeFlows, writeFlows, type FlowsArtifact } from "./flows/index.js";
-import { buildSnapshot, writeSnapshot } from "./graph/index.js";
+import { BuildCache, buildModule, type ModuleBuild } from "./buildCache.js";
+import { addSettings, type SettingsFile, type TextOwner } from "./extract/settings.js";
+import { assembleFlows, flowsPath as flowsPathOf, type FlowsArtifact } from "./flows/index.js";
+import { buildSnapshot, writeFileAtomic, writeSnapshot } from "./graph/index.js";
 import { assignLayer } from "./layers/assign.js";
 import { listViolations } from "./layers/violations.js";
 import type { LayerRules } from "./layers/rules.js";
-import { readRawModule, RawCaptureError, type RawManifestEntry, type RawModuleCapture } from "./rebuild/raw.js";
+import { readRawModule, RawCaptureError, type RawManifest, type RawModuleCapture } from "./rebuild/raw.js";
 import type { ScopeDefinition } from "./scopes/store.js";
 import { OsgraphToolError } from "./errors.js";
-import type { FlowNamedText, NamedText, RestMethodNamedText } from "./extract/index.js";
 
 export interface ReextractOptions {
   scope: ScopeDefinition;
@@ -39,6 +38,8 @@ export interface ReextractOptions {
   absent?: string[];
   /** Throw `IncompleteCapturesError`, before anything is written, when any other module has no usable capture. */
   requireComplete?: boolean;
+  /** `false` computes every module again and neither reads nor writes `<scope>/build-cache/`. */
+  buildCache?: boolean;
 }
 
 export class IncompleteCapturesError extends OsgraphToolError {
@@ -79,60 +80,9 @@ export interface ReextractResult {
   parseErrorCount: number;
   /** Scope modules with no usable raw capture. Never silently skipped. */
   missingCaptures: FlowsArtifact["missingCaptures"];
+  /** Modules reused from and added to the build cache; both 0 when it is off. */
+  buildCache: { hits: number; misses: number };
   durationMs: number;
-}
-
-/** Rebuilds a `ModuleTexts` from one capture, so `extractModule` sees exactly what it saw live. */
-function textsFrom(capture: RawModuleCapture): Parameters<typeof extractModule>[0]["texts"] {
-  const screens: FlowNamedText[] = [];
-  const blocks: FlowNamedText[] = [];
-  const clientActions: NamedText[] = [];
-  const serverActions: NamedText[] = [];
-  const restMethods: RestMethodNamedText[] = [];
-  let dataModel = "";
-  let structures = "";
-  const flow = (e: RawManifestEntry & { text: string }): FlowNamedText => ({
-    name: e.name ?? "",
-    uiFlow: e.uiFlow ?? "",
-    text: e.text
-  });
-  for (const entry of capture.texts) {
-    switch (entry.kind) {
-      case "Entity":
-        dataModel = entry.text;
-        break;
-      case "Structure":
-        structures = entry.text;
-        break;
-      case "Screen":
-        screens.push(flow(entry));
-        break;
-      case "Block":
-        blocks.push(flow(entry));
-        break;
-      case "ClientAction":
-        clientActions.push({ name: entry.name ?? "", text: entry.text });
-        break;
-      case "ServerAction":
-        serverActions.push({ name: entry.name ?? "", text: entry.text });
-        break;
-      case "RestMethod":
-      case "ConsumedRestMethod":
-        restMethods.push({ name: entry.name ?? "", text: entry.text, consumed: entry.kind === "ConsumedRestMethod" });
-        break;
-      default:
-        break;
-    }
-  }
-  return {
-    dataModel,
-    structures,
-    screens,
-    blocks,
-    clientActions,
-    serverActions,
-    ...(restMethods.length > 0 ? { restMethods } : {})
-  };
 }
 
 /**
@@ -149,8 +99,8 @@ export function reextractScope(options: ReextractOptions): ReextractResult {
   const startedAt = Date.now();
   const read = options.readCapture ?? readRawModule;
 
-  const extracted: ExtractedModule[] = [];
-  const captures = new Map<string, RawModuleCapture>();
+  const cache = options.buildCache === false ? undefined : new BuildCache(graphDir, scope.name);
+  const built: Array<{ manifest: RawManifest; build: ModuleBuild }> = [];
   const settings = new Map<string, SettingsFile>();
   const owners = new Map<string, TextOwner[]>();
   const missing: FlowsArtifact["missingCaptures"] = [];
@@ -176,29 +126,17 @@ export function reextractScope(options: ReextractOptions): ReextractResult {
       log(`reextract: ${name}: no usable raw capture, skipped`);
       continue;
     }
-    captures.set(capture.manifest.module, capture);
-    const result = extractModule({
-      module: capture.manifest.module,
-      moduleType: capture.manifest.moduleType,
-      texts: textsFrom(capture)
-    });
-    // The skips the live run recorded for failed element reads are part of the data, not of the
-    // run: without them the offline snapshot would claim elements that were never read.
-    const owned: TextOwner[] = [];
-    for (const entry of capture.texts) {
-      if (entry.kind === "Settings") settings.set(capture.manifest.module, parseSettings(entry.text));
-      else if (["Screen", "Block", "ClientAction", "ServerAction", "RestMethod", "ConsumedRestMethod"].includes(entry.kind)) {
-        owned.push({ kind: entry.kind as TextOwner["kind"], name: entry.name ?? "", ...(entry.uiFlow === undefined ? {} : { uiFlow: entry.uiFlow }), text: entry.text });
-      }
-    }
-    owners.set(capture.manifest.module, owned);
-    for (const s of capture.manifest.skipped) result.skipped.push({ kind: s.kind, name: s.name, reason: "TOOL_ERROR" });
-    extracted.push(result);
+    const build = cache?.build(capture) ?? buildModule(capture);
+    const { extracted } = build;
+    built.push({ manifest: capture.manifest, build });
+    if (build.settings !== null) settings.set(extracted.module, build.settings);
+    owners.set(extracted.module, build.owners);
     log(
-      `reextract: ${capture.manifest.module}: ${capture.texts.length} texts, ` +
-        `${result.nodes.length} nodes, ${result.edges.length} edges`
+      `reextract: ${extracted.module}: ${capture.texts.length} texts, ` +
+        `${extracted.nodes.length} nodes, ${extracted.edges.length} edges`
     );
   }
+  const extracted = built.map((m) => m.build.extracted);
 
   const unusable = missing.slice(options.absent?.length ?? 0);
   if (options.requireComplete === true && unusable.length > 0) throw new IncompleteCapturesError(scope.name, unusable);
@@ -214,7 +152,7 @@ export function reextractScope(options: ReextractOptions): ReextractResult {
   }
 
   addSettings(extracted, settings, owners);
-  const built = buildSnapshot({
+  const graph = buildSnapshot({
     scopeName: scope.name,
     modules: extracted,
     layerAssign: (m) => assignLayer(m, rules),
@@ -222,52 +160,50 @@ export function reextractScope(options: ReextractOptions): ReextractResult {
   });
   // #69: a capture taken with a kind switched off says so in its manifest; the snapshot built from it
   // must carry the same note a live rebuild would have written, so partial never looks complete.
-  const skippedKinds = [...new Set([...captures.values()].flatMap((c) => c.manifest.skippedKinds ?? []))].sort();
-  if (skippedKinds.length > 0) built.meta.skippedKinds = skippedKinds;
-  if (missing.length > 0) built.meta.missingModules = missing.map((m) => m.module).sort();
+  const skippedKinds = [...new Set(built.flatMap((m) => m.manifest.skippedKinds ?? []))].sort();
+  if (skippedKinds.length > 0) graph.meta.skippedKinds = skippedKinds;
+  if (missing.length > 0) graph.meta.missingModules = missing.map((m) => m.module).sort();
   mkdirSync(dirname(snapshotPath), { recursive: true });
-  writeSnapshot(snapshotPath, built.snapshot, built.meta);
+  writeSnapshot(snapshotPath, graph.snapshot, graph.meta);
 
-  const flows = buildScopeFlows({
-    graphDir,
+  const { totals, content } = assembleFlows({
     scope: scope.name,
-    modules: scope.modules,
     builtAt: now().toISOString(),
-    graphRebuiltAt: built.meta.rebuiltAt,
-    absent: missing
+    graphRebuiltAt: graph.meta.rebuiltAt,
+    modules: built.map((m) => ({ capturedAt: m.manifest.capturedAt, summary: m.build.flows, part: m.build.flowsPart })),
+    missingCaptures: missing
   });
-  const flowsPath = writeFlows(snapshotPath, flows);
+  const flowsPath = flowsPathOf(snapshotPath);
+  writeFileAtomic(flowsPath, content);
+  cache?.prune();
 
-  const report = listViolations(built.snapshot, rules);
+  const report = listViolations(graph.snapshot, rules);
   return {
     scope: scope.name,
     snapshotPath,
     flowsPath,
-    modules: extracted.map((m) => {
-      const capture = captures.get(m.module);
-      const f = flows.perModule.find((x) => x.module === m.module);
-      return {
-        module: m.module,
-        capturedAt: capture?.manifest.capturedAt ?? "",
-        textCount: capture?.texts.length ?? 0,
-        nodeCount: m.nodes.length,
-        edgeCount: m.edges.length,
-        skippedCount: m.skipped.length,
-        flowActionCount: f?.flowActionCount ?? 0,
-        flowNodeCount: f?.flowNodeCount ?? 0,
-        unknownNodeCount: f?.unknownNodeCount ?? 0,
-        parseErrorCount: f?.parseErrorCount ?? 0
-      };
-    }),
-    nodeCount: built.snapshot.nodes.length,
-    edgeCount: built.snapshot.links.length,
+    modules: built.map(({ manifest, build }) => ({
+      module: manifest.module,
+      capturedAt: manifest.capturedAt,
+      textCount: manifest.texts.length,
+      nodeCount: build.extracted.nodes.length,
+      edgeCount: build.extracted.edges.length,
+      skippedCount: build.extracted.skipped.length,
+      flowActionCount: build.flows.flowActionCount,
+      flowNodeCount: build.flows.flowNodeCount,
+      unknownNodeCount: build.flows.unknownNodeCount,
+      parseErrorCount: build.flows.parseErrorCount
+    })),
+    nodeCount: graph.snapshot.nodes.length,
+    edgeCount: graph.snapshot.links.length,
     violationCount: report.violations.length,
-    flowActionCount: flows.flowActionCount,
-    flowNodeCount: flows.flowNodeCount,
-    unknownNodeCount: flows.unknownNodeCount,
-    unknownNodeTypes: flows.unknownNodeTypes,
-    parseErrorCount: flows.parseErrorCount,
-    missingCaptures: flows.missingCaptures,
+    flowActionCount: totals.flowActionCount,
+    flowNodeCount: totals.flowNodeCount,
+    unknownNodeCount: totals.unknownNodeCount,
+    unknownNodeTypes: totals.unknownNodeTypes,
+    parseErrorCount: totals.parseErrorCount,
+    missingCaptures: missing,
+    buildCache: { hits: cache?.hits ?? 0, misses: cache?.misses ?? 0 },
     durationMs: Date.now() - startedAt
   };
 }

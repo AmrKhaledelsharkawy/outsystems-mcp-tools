@@ -40,6 +40,11 @@ function names(text: string, re: RegExp): Set<string> {
   return out;
 }
 
+/** The setting names in a text and nothing else, in a form `addSettings` reads exactly like the whole text. */
+export function settingReferences(text: string): string {
+  return [...[...names(text, SITE_RE)].map((n) => `Site.${n}`), ...[...names(text, CLIENT_RE)].map((n) => `Client.${n}`)].join(" ");
+}
+
 /** Adds the setting nodes and the edges to them. Mutates the extracted modules. */
 export function addSettings(
   extracted: ExtractedModule[],

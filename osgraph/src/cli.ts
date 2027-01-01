@@ -46,6 +46,7 @@ async function runImportOml(config: OsgraphConfig, options: Record<string, strin
     readerFingerprint: fingerprintReader(reader),
     dryRun,
     allowPartial: options["allow-partial"] === "true",
+    buildCache: config.buildCache && options["no-build-cache"] === undefined,
     ...(options.quiet === "true" ? {} : { onProgress: (line: string) => process.stderr.write(`${line}\n`) })
   });
   if (options.json === "true") {
@@ -88,6 +89,7 @@ async function runReextract(config: OsgraphConfig, options: Record<string, strin
     graphDir,
     snapshotPath: resolveScopeSnapshotPath(graphDir, scope.name),
     rules: loadLayerRules(),
+    buildCache: config.buildCache && options["no-build-cache"] === undefined,
     ...(options.quiet === "true" ? {} : { onProgress: (line: string) => process.stderr.write(`${line}\n`) })
   });
   if (options.json === "true") {

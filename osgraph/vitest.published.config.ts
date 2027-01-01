@@ -18,6 +18,7 @@ export default defineConfig({
     include: [
       "tests/accuracy.gate.test.ts",
       "tests/audit.test.ts",
+      "tests/buildCache.test.ts",
       "tests/config.test.ts",
       "tests/extractor.nodeOrder.test.ts",
       "tests/flows.serviceAction.test.ts",

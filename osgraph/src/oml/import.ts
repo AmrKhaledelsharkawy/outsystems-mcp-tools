@@ -112,6 +112,8 @@ export interface ImportOptions {
   /** Write a graph although scope modules have no usable file. */
   allowPartial?: boolean;
   parallel?: number;
+  /** `false` extracts every module again; see `ReextractOptions.buildCache`. */
+  buildCache?: boolean;
   now?: () => Date;
   onProgress?: (line: string) => void;
 }
@@ -500,6 +502,7 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
         rules,
         now,
         absent: missing,
+        ...(options.buildCache === undefined ? {} : { buildCache: options.buildCache }),
         requireComplete: true
       });
     } catch (err) {
