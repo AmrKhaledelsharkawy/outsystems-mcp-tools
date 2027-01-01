@@ -31,12 +31,15 @@ osgraph/tests/*
 !osgraph/tests/PROVENANCE.md
 !osgraph/tests/accuracy.gate.test.ts
 !osgraph/tests/audit.test.ts
+!osgraph/tests/buildCache.test.ts
 !osgraph/tests/config.test.ts
 !osgraph/tests/doctor.test.ts
 !osgraph/tests/extractor.nodeOrder.test.ts
 !osgraph/tests/graph.test.ts
 !osgraph/tests/graphify.test.ts
 !osgraph/tests/layers.test.ts
+!osgraph/tests/moduleFacts.test.ts
+!osgraph/tests/oml.incremental.test.ts
 !osgraph/tests/progress.discover.test.ts
 !osgraph/tests/progress.server.test.ts
 !osgraph/tests/progress.state.test.ts

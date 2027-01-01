@@ -337,7 +337,7 @@ export class RawModuleWriter {
       manifest.skippedKinds = [...options.skippedKinds];
     }
     try {
-      verifyTexts(this.stagingDir, this.scope, this.module, manifest.texts);
+      readTexts(this.stagingDir, this.scope, this.module, manifest.texts, false);
       writeFileSync(join(this.stagingDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
       swapIn(this.stagingDir, this.dir, join(dirname(this.dir), `${OLD_PREFIX}${encodeURIComponent(this.module)}`));
     } catch (err) {
@@ -353,14 +353,36 @@ function sha256Of(bytes: Buffer): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-/** Re-reads every listed text from `dir` and checks its size and (when recorded) hash. */
-function verifyTexts(dir: string, scope: string, module: string, texts: RawManifestEntry[]): void {
-  for (const entry of texts) {
+const EMPTY_SHA256 = sha256Of(Buffer.alloc(0));
+
+/** The manifest itself says the text is empty: zero bytes AND the hash of zero bytes. */
+function recordedEmpty(entry: RawManifestEntry): boolean {
+  return entry.bytes === 0 && entry.sha256 === EMPTY_SHA256;
+}
+
+/**
+ * Reads every listed text from `dir` and checks its size and (when recorded) hash.
+ *
+ * `allowMissingEmpty`: a file that does not exist reads as `""` when the manifest records it as empty.
+ * Clean-up tools delete zero-byte files, and nothing is lost: the manifest still proves the content.
+ * Any other absence, and any other read error, stays an error.
+ */
+function readTexts(
+  dir: string,
+  scope: string,
+  module: string,
+  texts: RawManifestEntry[],
+  allowMissingEmpty: boolean
+): RawText[] {
+  return texts.map((entry) => {
     const absolute = join(dir, ...entry.file.split("/"));
     let bytes: Buffer;
     try {
       bytes = readFileSync(absolute);
     } catch (err) {
+      if (allowMissingEmpty && (err as NodeJS.ErrnoException).code === "ENOENT" && recordedEmpty(entry)) {
+        return { ...entry, text: "" };
+      }
       throw new RawCaptureError(
         "RAW_FILE_MISSING",
         `scope '${scope}': raw capture of '${module}' lists '${entry.file}' but it cannot be read: ` +
@@ -376,7 +398,8 @@ function verifyTexts(dir: string, scope: string, module: string, texts: RawManif
         { scope, module, file: entry.file, absolute }
       );
     }
-  }
+    return { ...entry, text: bytes.toString("utf8") };
+  });
 }
 
 /**
@@ -531,21 +554,7 @@ export function readRawModule(graphDir: string, scope: string, module: string): 
     manifest.moduleIdentityReason = IDENTITY_UNKNOWN_OLD_SCHEMA;
   }
   const dir = rawModuleDir(graphDir, scope, module);
-  verifyTexts(dir, scope, module, manifest.texts);
-  const texts: RawText[] = manifest.texts.map((entry) => {
-    const absolute = join(dir, ...entry.file.split("/"));
-    try {
-      return { ...entry, text: readFileSync(absolute, "utf8") };
-    } catch (err) {
-      throw new RawCaptureError(
-        "RAW_FILE_MISSING",
-        `scope '${scope}': raw capture of '${module}' lists '${entry.file}' but it cannot be read: ` +
-          `${err instanceof Error ? err.message : String(err)}.`,
-        { scope, module, file: entry.file, absolute }
-      );
-    }
-  });
-  return { manifest, texts };
+  return { manifest, texts: readTexts(dir, scope, module, manifest.texts, true) };
 }
 
 /**

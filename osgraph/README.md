@@ -39,7 +39,10 @@ osgraph import-oml --scope <name> --input <folder> --reader <absolute path of th
 Reads the `.oml` files under `--input` that belong to the scope (identified by their header, not
 their file name). `--dry-run` reports additions, changes, missing and duplicated modules and writes
 nothing. A missing or duplicated module writes nothing unless `--allow-partial` is given, so an absent
-file never silently deletes edges. Unchanged files are not read again. Query the result with
+file never silently deletes edges; a graph built that way names the missing modules in every tool answer.
+Unchanged files are not read again, and unchanged captures are not extracted again: each module's extraction
+is kept in `<graphDir>/<scope>/build-cache/`, which can be deleted at any time
+([ADR-0019](docs/adr/0019-per-module-extraction-is-cached-scope-wide-resolution-is-not.md)). Query the result with
 `--graph-dir <graphDir>/_oml`. A module the reader cannot render as a whole is read section by
 section, then flow by flow, then element by element, and only the failing element is skipped and named
 in the snapshot.
@@ -127,6 +130,7 @@ osgraph path       --scope S --from ID --to ID
 | `OSGRAPH_GRAPH_DIR` | `<cwd>/.osgraph` | Where snapshots live: `<graphDir>/<scope>/graph.json` |
 | `OSGRAPH_SCOPES_DIR` | `<cwd>/osgraph/scopes` if `osgraph/` exists, else `<cwd>/scopes` | Where scope files live |
 | `OSGRAPH_GRAPHIFY_BIN` | `graphify` | Executable used by `queryPath` |
+| `OSGRAPH_BUILD_CACHE` | on | `off` extracts every module again on each build, as `--no-build-cache` does |
 
 ## Development
 

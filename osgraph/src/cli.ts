@@ -3,7 +3,7 @@ import { loadConfig, OsgraphConfigError, type OsgraphConfig } from "./config.js"
 import { resolveScopeSnapshotPath } from "./graph/io.js";
 import { loadLayerRules } from "./layers/rules.js";
 import { reextractScope } from "./reextract.js";
-import { createOmlRunner, importOml, requireExecutable } from "./oml/import.js";
+import { createOmlRunner, fingerprintReader, importOml, requireExecutable } from "./oml/import.js";
 import { computeGraphStatus, formatGraphStatus } from "./status/graphStatus.js";
 import { auditScope, DEFAULT_K, DEFAULT_SEED, formatReport } from "./audit/index.js";
 import { readScope } from "./scopes/index.js";
@@ -35,15 +35,18 @@ async function runImportOml(config: OsgraphConfig, options: Record<string, strin
   }
   const scope = readScope(config.scopesDir, scopeName);
   const dryRun = options["dry-run"] === "true";
+  const reader = requireExecutable(options.reader);
   const result = await importOml({
     scope,
     inputDir: input,
     outDir: options.out ?? join(options["graph-dir"] ?? config.graphDir, "_oml"),
     liveGraphDir: options["graph-dir"] ?? config.graphDir,
     rules: loadLayerRules(),
-    run: createOmlRunner(requireExecutable(options.reader)),
+    run: createOmlRunner(reader),
+    readerFingerprint: fingerprintReader(reader),
     dryRun,
     allowPartial: options["allow-partial"] === "true",
+    buildCache: config.buildCache && options["no-build-cache"] === undefined,
     ...(options.quiet === "true" ? {} : { onProgress: (line: string) => process.stderr.write(`${line}\n`) })
   });
   if (options.json === "true") {
@@ -53,6 +56,11 @@ async function runImportOml(config: OsgraphConfig, options: Record<string, strin
       `import-oml '${result.scope}' (EXPERIMENTAL; reader ${result.omlVersion})`,
       `  ${result.added.length} added, ${result.changed.length} changed, ${result.unchanged} unchanged, ` +
         `${result.missing.length} missing, ${result.duplicates.length} duplicated, ${result.failed.length} failed`,
+      ...result.rendererChecks.map(
+        (c) =>
+          `  Service Studio ${c.from} -> ${c.to}: ${c.sampled} of ${c.captures} capture(s) read again to compare, ` +
+          (c.identical ? "no difference, the others kept" : "different, all read again")
+      ),
       ...result.missing.map((m) => `  MISSING    ${m}`),
       ...result.duplicates.map((d) => `  DUPLICATE  ${d.module}: ${d.files.join(", ")}`),
       ...result.failed.map((f) => `  FAILED     ${f.file}: ${f.message}`),
@@ -83,6 +91,7 @@ async function runReextract(config: OsgraphConfig, options: Record<string, strin
     graphDir,
     snapshotPath: resolveScopeSnapshotPath(graphDir, scope.name),
     rules: loadLayerRules(),
+    buildCache: config.buildCache && options["no-build-cache"] === undefined,
     ...(options.quiet === "true" ? {} : { onProgress: (line: string) => process.stderr.write(`${line}\n`) })
   });
   if (options.json === "true") {

@@ -5,13 +5,14 @@
  */
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { freemem } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { resolveScopeSnapshotPath, writeFileAtomic } from "../graph/index.js";
 import type { LayerRules } from "../layers/rules.js";
-import { rawManifestPath } from "../rebuild/raw.js";
-import { reextractScope } from "../reextract.js";
+import { BuildCache, buildDigest, buildModule, type ModuleBuild } from "../buildCache.js";
+import { rawManifestPath, readRawModule } from "../rebuild/raw.js";
+import { IncompleteCapturesError, reextractScope, type ReextractResult } from "../reextract.js";
 import { OsgraphToolError } from "../errors.js";
 import {
   ADAPTER_SCHEMA_VERSION,
@@ -25,6 +26,7 @@ import {
   type ModuleModel,
   type SkippedRead
 } from "./capture.js";
+import { chooseSample, knownDifferent, rememberDifferent, type SampleCandidate } from "./rendererCheck.js";
 
 const OML_TIMEOUT_MS = 300_000;
 const OML_MAX_BYTES = 400 * 1024 * 1024;
@@ -74,6 +76,32 @@ export function createOmlRunner(executable: string): OmlRunner {
     });
 }
 
+/**
+ * Identifies the reader build by content: the executable and the DLLs beside it. Its version text alone
+ * does not change for a rebuilt or patched reader.
+ */
+export function fingerprintReader(executable: string): string {
+  const dir = dirname(executable);
+  const files = readdirSync(dir).filter((f) => f === basename(executable) || f.toLowerCase().endsWith(".dll"));
+  const hash = createHash("sha256");
+  for (const file of files.sort()) {
+    hash.update(`${file}\n${createHash("sha256").update(readFileSync(join(dir, file))).digest("hex")}\n`);
+  }
+  return hash.digest("hex");
+}
+
+/** What a saved capture was taken from and with. The last two are absent in captures older than this record. */
+interface CaptureSource {
+  sha256: string;
+  omlVersion: string;
+  adapterSchema: number;
+  readerFingerprint?: string;
+  /** The Service Studio build whose renderer wrote the code, or that a sample showed renders it alike. */
+  studioVersion?: string;
+  /** Set when the capture was kept after such a check: the build that really rendered it. */
+  renderedBy?: string;
+}
+
 export interface ImportOptions {
   scope: { name: string; modules: string[] };
   inputDir: string;
@@ -82,10 +110,14 @@ export interface ImportOptions {
   liveGraphDir?: string;
   rules: LayerRules;
   run: OmlRunner;
+  /** `fingerprintReader(...)` of the executable behind `run`. */
+  readerFingerprint?: string;
   dryRun?: boolean;
   /** Write a graph although scope modules have no usable file. */
   allowPartial?: boolean;
   parallel?: number;
+  /** `false` extracts every module again; see `ReextractOptions.buildCache`. */
+  buildCache?: boolean;
   now?: () => Date;
   onProgress?: (line: string) => void;
 }
@@ -97,6 +129,19 @@ export interface ImportedModule {
   key: string | null;
   contentHash: string | null;
   cached: boolean;
+}
+
+export interface RendererCheck {
+  /** The build that rendered the saved captures; `"unknown"` for captures that do not record one. */
+  from: string;
+  to: string;
+  captures: number;
+  /** Modules read again and compared; 0 when an earlier run already found a difference. */
+  sampled: number;
+  /** True: the other captures are kept and recorded as checked. False: all of them were read again. */
+  identical: boolean;
+  /** Sampled modules whose content differs. */
+  differing: string[];
 }
 
 export interface ImportResult {
@@ -112,6 +157,8 @@ export interface ImportResult {
   added: string[];
   changed: string[];
   unchanged: number;
+  /** One per other Service Studio build that saved captures came from. */
+  rendererChecks: RendererCheck[];
   nodeCount: number;
   edgeCount: number;
   violationCount: number;
@@ -150,6 +197,69 @@ async function mapLimit<T, R>(items: T[], limit: number, work: (item: T) => Prom
     })
   );
   return results;
+}
+
+interface Header {
+  path?: string;
+  info?: { Name?: string; Key?: string; ContentHash?: string; ESpaceType?: string };
+  ui?: string;
+}
+
+/** Files per header call, and the total length of their paths: Windows refuses a command line over 32,767 characters. */
+const HEADER_BATCH_FILES = 100;
+const HEADER_BATCH_CHARS = 24_000;
+
+export function headerBatches(files: string[]): string[][] {
+  const batches: string[][] = [];
+  let chars = Infinity;
+  for (const file of files) {
+    // 3: the quotes and the space around each argument
+    if (chars + file.length + 3 > HEADER_BATCH_CHARS || batches[batches.length - 1].length >= HEADER_BATCH_FILES) {
+      batches.push([]);
+      chars = 0;
+    }
+    batches[batches.length - 1].push(file);
+    chars += file.length + 3;
+  }
+  return batches;
+}
+
+/**
+ * Reads many headers per reader process: starting the process costs far more than reading a header. An
+ * answer is matched to its file by the path it carries, never by position. A file without exactly one usable
+ * answer is read again on its own, so one broken file neither hides nor fails the others.
+ */
+async function readHeaders(run: OmlRunner, files: string[], parallel: number): Promise<Map<string, Header | Error>> {
+  const headers = new Map<string, Header | Error>();
+  const same = (path: string): string => (process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path));
+  await mapLimit(headerBatches(files), parallel, async (batch) => {
+    if (batch.length < 2) return;
+    let rows: Header[];
+    try {
+      rows = [await run(["inspect", "--header", ...batch])].flat() as Header[];
+    } catch {
+      return;
+    }
+    const byPath = new Map<string, Header[]>();
+    for (const row of rows) {
+      if (typeof row?.path === "string") byPath.set(same(row.path), [...(byPath.get(same(row.path)) ?? []), row]);
+    }
+    for (const file of batch) {
+      const answers = byPath.get(same(file)) ?? [];
+      if (answers.length === 1 && answers[0].info?.Name !== undefined) headers.set(file, answers[0]);
+    }
+  });
+  await mapLimit(files.filter((file) => !headers.has(file)), parallel, async (file) => {
+    try {
+      // one file answers with an object, several with an array
+      const header = ([await run(["inspect", "--header", file])].flat() as Header[])[0];
+      if (header?.info?.Name === undefined) throw new Error("header has no module name");
+      headers.set(file, header);
+    } catch (err) {
+      headers.set(file, err instanceof Error ? err : new Error(String(err)));
+    }
+  });
+  return headers;
 }
 
 async function ask(run: OmlRunner, file: string, query: string): Promise<ModuleModel> {
@@ -229,7 +339,10 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
   }
   if (!existsSync(inputDir)) throw new OsgraphToolError("OML_INPUT_MISSING", `no such folder: ${inputDir}`, {});
 
-  const omlVersion = String(((await run(["version"])) as { oml?: string }).oml ?? "unknown");
+  const version = (await run(["version"])) as { oml?: string; serviceStudio?: string };
+  const omlVersion = String(version.oml ?? "unknown");
+  const { readerFingerprint } = options;
+  const studioVersion = typeof version.serviceStudio === "string" ? version.serviceStudio : undefined;
   const wanted = new Map(scope.modules.map((m) => [m.toLowerCase(), m]));
   const failed: ImportResult["failed"] = [];
 
@@ -239,30 +352,26 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
     Array<{ file: string; key: string | null; contentHash: string | null; moduleType: string }>
   >();
   const candidates = omlFiles(inputDir);
-  await mapLimit(candidates, options.parallel ?? 4, async (file) => {
-    try {
-      // one file answers with an object, several with an array
-      const header = [await run(["inspect", "--header", file])].flat() as Array<{
-        info?: { Name?: string; Key?: string; ContentHash?: string; ESpaceType?: string };
-        ui?: string;
-      }>;
-      const info = header[0]?.info;
-      if (info?.Name === undefined) throw new Error("header has no module name");
-      const module = wanted.get(info.Name.toLowerCase());
-      if (module === undefined) return;
-      found.set(module, [
-        ...(found.get(module) ?? []),
-        {
-          file,
-          key: info.Key ?? null,
-          contentHash: info.ContentHash ?? null,
-          moduleType: header[0]?.ui ?? info.ESpaceType ?? "Unknown"
-        }
-      ]);
-    } catch (err) {
-      failed.push({ file: basename(file), message: err instanceof Error ? err.message : String(err) });
+  const headers = await readHeaders(run, candidates, options.parallel ?? 4);
+  for (const file of candidates) {
+    const header = headers.get(file)!;
+    if (header instanceof Error) {
+      failed.push({ file: basename(file), message: header.message });
+      continue;
     }
-  });
+    const info = header.info!;
+    const module = wanted.get(info.Name!.toLowerCase());
+    if (module === undefined) continue;
+    found.set(module, [
+      ...(found.get(module) ?? []),
+      {
+        file,
+        key: info.Key ?? null,
+        contentHash: info.ContentHash ?? null,
+        moduleType: header.ui ?? info.ESpaceType ?? "Unknown"
+      }
+    ]);
+  }
 
   const duplicates = [...found]
     .filter(([, files]) => files.length > 1)
@@ -284,14 +393,25 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
     usable.map((m) => [m, createHash("sha256").update(readFileSync(found.get(m)![0].file)).digest("hex")])
   );
   // A module is current when its own saved capture was taken from this exact file by this reader and
-  // layout. The record in import.json is written only when a whole run succeeds, so it cannot be the
-  // test: a run that dies on one module would otherwise throw away every module it had finished.
+  // layout. The code itself is rendered by Service Studio's own tool, so another Studio build is another
+  // renderer: such a capture, or one too old to name its builds, is not stale but has to be checked below.
+  // The record in import.json is written only when a whole run succeeds, so it cannot be the test: a run that
+  // dies on one module would otherwise throw away every module it had finished.
   const sourcePath = (m: string): string => join(dirname(rawManifestPath(outDir, scope.name, m)), "source.json");
+  const otherRenderer = new Map<string, string>();
+  const renderedBy = new Map<string, string>();
   const isCurrent = (m: string): boolean => {
     if (!existsSync(rawManifestPath(outDir, scope.name, m)) || !existsSync(sourcePath(m))) return false;
     try {
-      const s = JSON.parse(readFileSync(sourcePath(m), "utf8")) as { sha256?: string; omlVersion?: string; adapterSchema?: number };
-      return s.sha256 === hashes.get(m) && s.omlVersion === omlVersion && s.adapterSchema === ADAPTER_SCHEMA_VERSION;
+      const s = JSON.parse(readFileSync(sourcePath(m), "utf8")) as Partial<CaptureSource>;
+      if (s.sha256 !== hashes.get(m) || s.omlVersion !== omlVersion || s.adapterSchema !== ADAPTER_SCHEMA_VERSION) return false;
+      if (readerFingerprint !== undefined && s.readerFingerprint !== undefined && s.readerFingerprint !== readerFingerprint) return false;
+      const unnamed = s.studioVersion === undefined || (readerFingerprint !== undefined && s.readerFingerprint === undefined);
+      if (studioVersion !== undefined && (unnamed || s.studioVersion !== studioVersion)) {
+        otherRenderer.set(m, unnamed ? "unknown" : s.studioVersion!);
+        renderedBy.set(m, s.renderedBy ?? s.studioVersion ?? "unknown");
+      }
+      return true;
     } catch {
       return false;
     }
@@ -309,7 +429,8 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
     failed,
     added,
     changed,
-    unchanged: current.size
+    unchanged: current.size,
+    rendererChecks: [] as RendererCheck[]
   };
   if (options.dryRun === true) {
     return { ...base, written: false, modules: [], ...NO_COUNTS };
@@ -327,6 +448,27 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
     if (existsSync(timingsPath) && statSync(timingsPath).size > 1_000_000) writeFileSync(timingsPath, "");
     appendFileSync(timingsPath, `${JSON.stringify(line)}\n`, "utf8");
   };
+  const writeSource = (module: string, renderedBy?: string): void =>
+    writeFileAtomic(
+      sourcePath(module),
+      `${JSON.stringify({
+        sha256: hashes.get(module)!,
+        omlVersion,
+        adapterSchema: ADAPTER_SCHEMA_VERSION,
+        readerFingerprint,
+        studioVersion,
+        renderedBy
+      } satisfies CaptureSource)}\n`
+    );
+  const scopeDir = join(outDir, scope.name);
+  const cache = options.buildCache === false ? undefined : new BuildCache(outDir, scope.name);
+  const saved = (m: string): ModuleBuild => {
+    const raw = readRawModule(outDir, scope.name, m);
+    return cache?.build(raw) ?? buildModule(raw);
+  };
+  /** Sampled modules: the digest of the saved capture, and whether the new read gave the same. */
+  const sample = new Map<string, { from: string; digest: string; same?: boolean }>();
+
   const capture = async (module: string, lastTry: boolean): Promise<void> => {
     const { file, key, contentHash, moduleType } = found.get(module)![0];
     const sha256 = hashes.get(module)!;
@@ -346,8 +488,7 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
           throw err;
         }
         note("ok");
-        writeCapture({
-          graphDir: outDir,
+        const content = {
           scope: scope.name,
           module,
           moduleType,
@@ -355,12 +496,18 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
           moduleVersion: contentHash,
           capturedAt: now().toISOString(),
           ...read
-        });
-        writeFileSync(
-          sourcePath(module),
-          `${JSON.stringify({ sha256, omlVersion, adapterSchema: ADAPTER_SCHEMA_VERSION })}\n`,
-          "utf8"
-        );
+        };
+        const check = sample.get(module);
+        if (check !== undefined) {
+          // Compared, and a difference remembered, before the saved capture is replaced: a run that stops in
+          // between must not leave the next one to sample only modules that happen to agree.
+          const aside = join(scopeDir, "renderer-check");
+          writeCapture({ graphDir: aside, ...content });
+          check.same = buildDigest(buildModule(readRawModule(aside, scope.name, module))) === check.digest;
+          if (!check.same) rememberDifferent(scopeDir, studioVersion!, check.from);
+        }
+        writeCapture({ graphDir: outDir, ...content });
+        writeSource(module);
       }
       modules.push({ module, file, sha256, key, contentHash, cached });
     } catch (err) {
@@ -375,27 +522,93 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
     }
     log(`import-oml: ${++done}/${usable.length} ${module}${failures > 0 ? ` (${failures} failed)` : ""}`);
   };
-  await mapLimit(usable, options.parallel ?? 4, (module) => capture(module, false));
-  // one at a time: the usual cause is too many large modules loaded at once
-  for (const module of timedOut) await capture(module, true);
+  // Largest file first, so a long read does not start last and run on alone. The order only affects timing:
+  // results are put back in scope order below.
+  const size = new Map(usable.map((m) => [m, statSync(found.get(m)![0].file).size]));
+  const bySize = [...usable].sort((a, b) => size.get(b)! - size.get(a)!);
+  const captureAll = async (names: string[]): Promise<void> => {
+    await mapLimit(names, options.parallel ?? 4, (module) => capture(module, false));
+    // one at a time: the usual cause is too many large modules loaded at once
+    for (const module of timedOut.splice(0)) await capture(module, true);
+  };
+
+  const groups = new Map<string, string[]>();
+  for (const [m, from] of otherRenderer) groups.set(from, [...(groups.get(from) ?? []), m]);
+  const different = studioVersion === undefined ? new Set<string>() : knownDifferent(scopeDir, studioVersion);
+  const waiting = new Set<string>();
+  for (const [from, members] of groups) {
+    const candidates: SampleCandidate[] = [];
+    for (const m of members) {
+      try {
+        if (!different.has(from)) candidates.push({ module: m, bytes: size.get(m)!, features: saved(m).features });
+      } catch {
+        current.delete(m); // cannot be read back: taken again like any other
+      }
+    }
+    const chosen = chooseSample(candidates);
+    for (const m of chosen) sample.set(m, { from, digest: buildDigest(saved(m)) });
+    for (const m of different.has(from) ? members : chosen) current.delete(m);
+    for (const { module } of candidates) if (!sample.has(module)) waiting.add(module);
+    log(
+      `import-oml: ${members.length} capture(s) were rendered by Service Studio ${from}, this is ${studioVersion}: ` +
+        (different.has(from) ? "known to differ, reading all again" : `reading ${chosen.length} again to compare`)
+    );
+  }
+  await captureAll(bySize.filter((m) => !waiting.has(m)));
+  if (groups.size > 0) rmSync(join(scopeDir, "renderer-check"), { recursive: true, force: true });
+  for (const [from, members] of groups) {
+    const sampled = [...sample].filter(([, c]) => c.from === from);
+    const identical = !different.has(from) && sampled.every(([, c]) => c.same === true);
+    const differing = sampled.filter(([, c]) => c.same === false).map(([m]) => m);
+    base.rendererChecks.push({ from, to: studioVersion!, captures: members.length, sampled: sampled.length, identical, differing });
+    if (!identical && !different.has(from)) {
+      log(`import-oml: Service Studio ${from} and ${studioVersion} do not agree${differing.length > 0 ? ` (${differing.join(", ")})` : ""}: reading the other modules again`);
+    }
+    for (const m of members.filter((m) => waiting.has(m))) {
+      if (identical) writeSource(m, renderedBy.get(m));
+      else current.delete(m);
+    }
+  }
+  if (waiting.size > 0) await captureAll(bySize.filter((m) => waiting.has(m)));
 
   const order = new Map(scope.modules.map((m, i) => [m, i]));
-  modules.sort((a, b) => order.get(a.module)! - order.get(b.module)!);
-
-  // missing input must not silently delete edges
-  if (modules.length === 0 || (missing.length > 0 && options.allowPartial !== true)) {
-    return { ...base, written: false, modules, ...NO_COUNTS };
+  let built: ReextractResult | undefined;
+  for (let repaired = false; built === undefined; repaired = true) {
+    modules.sort((a, b) => order.get(a.module)! - order.get(b.module)!);
+    // missing input must not silently delete edges
+    if (modules.length === 0 || (missing.length > 0 && options.allowPartial !== true)) {
+      return { ...base, written: false, modules, ...NO_COUNTS };
+    }
+    try {
+      built = reextractScope({
+        scope,
+        graphDir: outDir,
+        snapshotPath: resolveScopeSnapshotPath(outDir, scope.name),
+        rules,
+        now,
+        absent: missing,
+        ...(options.buildCache === undefined ? {} : { buildCache: options.buildCache }),
+        requireComplete: true
+      });
+    } catch (err) {
+      if (!(err instanceof IncompleteCapturesError) || repaired) throw err;
+      // A saved capture passed the quick check (right file, reader and layout) but cannot be read back:
+      // take it again from the module file instead of building a graph without the module.
+      const again = err.missing.map((m) => m.module);
+      for (const module of again) {
+        log(`import-oml: the saved capture of ${module} is unusable, reading the module again`);
+        current.delete(module);
+        modules.splice(modules.findIndex((m) => m.module === module), 1);
+        done--;
+      }
+      changed.push(...again.filter((m) => !stale.includes(m)));
+      base.unchanged -= again.filter((m) => !stale.includes(m)).length;
+      await mapLimit(again, options.parallel ?? 4, (module) => capture(module, true));
+    }
   }
-  const built = reextractScope({
-    scope: { name: scope.name, modules: modules.map((m) => m.module) },
-    graphDir: outDir,
-    snapshotPath: resolveScopeSnapshotPath(outDir, scope.name),
-    rules,
-    now
-  });
   writeFileAtomic(
     previousPath,
-    `${JSON.stringify({ source: "oml", omlVersion, adapterSchema: ADAPTER_SCHEMA_VERSION, missing, modules }, null, 2)}\n`
+    `${JSON.stringify({ source: "oml", omlVersion, readerFingerprint, studioVersion, adapterSchema: ADAPTER_SCHEMA_VERSION, missing, modules }, null, 2)}\n`
   );
   return {
     ...base,

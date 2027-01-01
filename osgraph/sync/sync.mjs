@@ -245,7 +245,7 @@ async function refresh(call) {
       // A short-of-memory machine can take far longer than usual, and a run cut short is redone in full.
       { cwd: HOME, env, timeout: 60 * 60_000 }
     );
-    record.summary = out.split("\n").map((l) => l.trim()).filter((l) => /added|graph\.json|flows\.json/.test(l)).join(" | ");
+    record.summary = out.split("\n").map((l) => l.trim()).filter((l) => /added|graph\.json|flows\.json|Service Studio/.test(l)).join(" | ");
     log(record.summary);
     for (const c of changed) state.done[c.module] = c.at;
   }

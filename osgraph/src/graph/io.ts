@@ -3,7 +3,7 @@
  * timestamp goes to the sibling `meta.json` so two rebuilds from identical inputs are byte-identical.
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { assertScopeName } from "../scopes/name.js";
 import { NO_SNAPSHOT_COMPLETENESS, UNKNOWN_COMPLETENESS, type GraphCompleteness } from "../types.js";
@@ -78,10 +78,11 @@ export function atomicTempPath(path: string): string {
 }
 
 /** Writes a call-scoped temp file then renames over `path`; one retry on EPERM (Windows AV/indexer locks). */
-export function writeFileAtomic(path: string, content: string): void {
+export function writeFileAtomic(path: string, content: string | ReadonlyArray<string | Buffer>): void {
   const tmp = atomicTempPath(path);
   try {
-    writeFileSync(tmp, content, "utf8");
+    if (typeof content === "string") writeFileSync(tmp, content, "utf8");
+    else writeParts(tmp, content);
   } catch (error) {
     cleanup(tmp);
     throw error;
@@ -100,6 +101,16 @@ export function writeFileAtomic(path: string, content: string): void {
       cleanup(tmp);
       throw retryError;
     }
+  }
+}
+
+/** Piece by piece, so a large artifact never has to exist as one string. */
+function writeParts(path: string, parts: ReadonlyArray<string | Buffer>): void {
+  const fd = openSync(path, "w");
+  try {
+    for (const part of parts) writeFileSync(fd, part);
+  } finally {
+    closeSync(fd);
   }
 }
 
@@ -152,11 +163,16 @@ export function stripVolatile(snapshot: Snapshot): Snapshot {
   return copy;
 }
 
+function missingFrom(meta: SnapshotMeta | null): Pick<GraphCompleteness, "missingModules"> {
+  return Array.isArray(meta?.missingModules) && meta.missingModules.length > 0 ? { missingModules: meta.missingModules } : {};
+}
+
 /** OSG-011 completeness from a snapshot plus its meta (null meta → no timestamp). */
 export function graphCompleteness(snapshot: Snapshot, meta: SnapshotMeta | null): GraphCompleteness {
   return {
     skippedCount: snapshot.graph.osgraph.skipped.length,
-    lastRebuildAt: meta?.rebuiltAt ?? null
+    lastRebuildAt: meta?.rebuiltAt ?? null,
+    ...missingFrom(meta)
   };
 }
 
@@ -176,7 +192,7 @@ export function readGraphCompleteness(graphPath: string): GraphCompleteness {
   try {
     const meta = readMeta(graphPath);
     if (meta && typeof meta.skippedCount === "number" && typeof meta.rebuiltAt === "string") {
-      return { skippedCount: meta.skippedCount, lastRebuildAt: meta.rebuiltAt };
+      return { skippedCount: meta.skippedCount, lastRebuildAt: meta.rebuiltAt, ...missingFrom(meta) };
     }
     if (meta) return UNKNOWN_COMPLETENESS;
     const snapshot = readSnapshot(graphPath);

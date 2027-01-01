@@ -458,5 +458,35 @@ describe("atomic per-module capture (ADR-0015)", () => {
     expect(readRawModule(dir, "s", "M").texts[0]?.text).toBe("legacy");
   });
 
+  describe("a text file that is gone", () => {
+    const gone = (text: string, edit: (m: RawManifest) => void = () => undefined): (() => unknown) => {
+      const dir = tmp();
+      capture(dir, { A: text, B: "kept" });
+      rmSync(join(rawModuleDir(dir, "s", "M"), "ServerAction", "A.txt"));
+      const path = rawManifestPath(dir, "s", "M");
+      const manifest = JSON.parse(readFileSync(path, "utf8")) as RawManifest;
+      edit(manifest);
+      writeFileSync(path, JSON.stringify(manifest), "utf8");
+      return () => readRawModule(dir, "s", "M").texts.map((t) => t.text);
+    };
 
+    it("reads as empty when the manifest records zero bytes and the empty hash", () => {
+      expect(gone("")()).toEqual(["", "kept"]);
+    });
+
+    it("is an error when it had content, or when the manifest does not prove it was empty", () => {
+      expect(gone("content")).toThrowError(expect.objectContaining({ code: "RAW_FILE_MISSING" }));
+      expect(gone("", (m) => delete m.texts[0].sha256)).toThrowError(expect.objectContaining({ code: "RAW_FILE_MISSING" }));
+      expect(gone("content", (m) => (m.texts[0].bytes = 0))).toThrowError(expect.objectContaining({ code: "RAW_FILE_MISSING" }));
+    });
+
+    it("is an error while the capture is being written, even for an empty text", () => {
+      const dir = tmp();
+      const w = capture(dir, { A: "" }, false);
+      const parent = join(rawModuleDir(dir, "s", "M"), "..");
+      const staged = readdirSync(parent).find((n) => n.startsWith("%tmp-M-")) as string;
+      rmSync(join(parent, staged, "ServerAction", "A.txt"));
+      expect(() => w.writeManifest(meta)).toThrowError(expect.objectContaining({ code: "RAW_FILE_MISSING" }));
+    });
+  });
 });

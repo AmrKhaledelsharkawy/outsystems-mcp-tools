@@ -8,12 +8,18 @@ const cwd = resolve(sep, "work", "proj");
 describe("loadConfig", () => {
   it("defaults to <cwd>/.osgraph and <cwd>/scopes", () => {
     const cfg = loadConfig({}, { cwd, existsSync: () => false });
-    expect(cfg).toEqual({ graphDir: join(cwd, ".osgraph"), scopesDir: join(cwd, "scopes"), graphifyBin: "graphify" });
+    expect(cfg).toEqual({ graphDir: join(cwd, ".osgraph"), scopesDir: join(cwd, "scopes"), graphifyBin: "graphify", buildCache: true });
   });
 
   it("defaults scopesDir to <cwd>/osgraph/scopes when cwd contains an osgraph folder", () => {
     const cfg = loadConfig({}, { cwd, existsSync: (p) => p === join(cwd, "osgraph") });
     expect(cfg.scopesDir).toBe(join(cwd, "osgraph", "scopes"));
+  });
+
+  it("keeps the build cache on unless it is turned off by name", () => {
+    for (const [value, on] of [["off", false], ["OFF", false], ["on", true], ["", true]] as const) {
+      expect(loadConfig({ OSGRAPH_BUILD_CACHE: value }, { cwd: "/w" }).buildCache).toBe(on);
+    }
   });
 
   it("honours every override and ignores blank ones", () => {
@@ -28,7 +34,8 @@ describe("loadConfig", () => {
     expect(cfg).toEqual({
       graphDir: join("D:", "graphs"),
       scopesDir: join("D:", "scopes"),
-      graphifyBin: join("D:", "bin", "graphify.exe")
+      graphifyBin: join("D:", "bin", "graphify.exe"),
+      buildCache: true
     });
     expect(loadConfig({ OSGRAPH_GRAPH_DIR: "  " }, { cwd, existsSync: () => false }).graphDir).toBe(join(cwd, ".osgraph"));
   });
