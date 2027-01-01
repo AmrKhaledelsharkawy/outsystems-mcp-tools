@@ -1,0 +1,143 @@
+/**
+ * `import-oml` over a fake reader: header batches, read order, capture identity, the build cache and
+ * incomplete graphs. Every module name and text is synthetic and built in memory.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { loadLayerRules } from "../src/layers/rules.js";
+import { headerBatches, importOml, type ImportOptions, type ImportResult, type OmlRunner } from "../src/oml/import.js";
+
+const dirs: string[] = [];
+afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
+
+/** A service action `Go` that calls `callee` (`Module/Action`), by a disabled node when asked. */
+export function actionCode(callee?: string, disabled = false): string {
+  const [producer, target] = (callee ?? "").split("/");
+  return [
+    "(OutSystems.Model.IESpace eSpace) => {",
+    "/*** creating IServerAction 'Go' ***/",
+    'var go = eSpace.CreateServerAction("Go");',
+    "var start = go.CreateNode<OutSystems.Model.Logic.Nodes.IStartNode>();",
+    ...(callee === undefined
+      ? ["var end = go.CreateNode<OutSystems.Model.Logic.Nodes.IEndNode>().ConnectedBelow(start);"]
+      : [
+          'var call = go.CreateNode<OutSystems.Model.Logic.Nodes.IExecuteServerActionNode>("Call").ConnectedBelow(start);',
+          `var producer = eSpace.References.Named("${producer}");`,
+          `var callee = producer.ServerActions.Named("${target}");`,
+          "call.Action = callee;",
+          `call.IsDisabled = ${disabled};`,
+          "var end = go.CreateNode<OutSystems.Model.Logic.Nodes.IEndNode>().ConnectedBelow(call);"
+        ]),
+    "}"
+  ].join("\r\n");
+}
+
+/** What a fake `.oml` file holds: the module it says it is, and the call its `Go` action makes. */
+interface FakeModule {
+  name: string;
+  calls?: string;
+  disabled?: boolean;
+  padding?: string;
+}
+
+class Workspace {
+  readonly root = mkdtempSync(join(tmpdir(), "oml-incremental-"));
+  readonly input = join(this.root, "in");
+  readonly out = join(this.root, "out");
+  /** Every reader call, as `verb file file ...`. */
+  calls: string[] = [];
+  version: Record<string, unknown> = { oml: "2.10.0", serviceStudio: "11.1" };
+  constructor() {
+    dirs.push(this.root);
+    mkdirSync(this.input);
+  }
+  put(file: string, module: FakeModule | string): void {
+    writeFileSync(join(this.input, file), typeof module === "string" ? module : JSON.stringify(module));
+  }
+  drop(file: string): void {
+    rmSync(join(this.input, file));
+  }
+  header(path: string, text: string): object {
+    try {
+      const { name } = JSON.parse(text) as FakeModule;
+      return { path, info: { Name: name, Key: `key-${name}`, ContentHash: "h" }, ui: "Service" };
+    } catch {
+      return { path, error: "not a readable module" };
+    }
+  }
+  run: OmlRunner = async (args) => {
+    const { readFileSync } = await import("node:fs");
+    if (args[0] === "version") return this.version;
+    const files = args[0] === "inspect" ? args.slice(2) : [args[1]];
+    this.calls.push(`${args[0]} ${files.map((f) => basename(f)).join(" ")}`);
+    if (args[0] === "inspect") {
+      const rows = files.map((f) => this.header(f, readFileSync(f, "utf8")));
+      return rows.length === 1 ? rows[0] : rows;
+    }
+    const m = JSON.parse(readFileSync(files[0], "utf8")) as FakeModule;
+    return { data: { Root: { ServerActions: [{ Name: "Go", ModelAPICode: actionCode(m.calls, m.disabled) }] } } };
+  };
+  import(modules: string[], extra: Partial<ImportOptions> = {}): Promise<ImportResult> {
+    return importOml({
+      scope: { name: "s", modules },
+      inputDir: this.input,
+      outDir: this.out,
+      rules: loadLayerRules(),
+      run: this.run,
+      parallel: 1,
+      now: () => new Date("2026-12-31T00:00:00.000Z"),
+      ...extra
+    });
+  }
+  queried(): string[] {
+    return this.calls.filter((c) => c.startsWith("query")).map((c) => c.slice(6));
+  }
+}
+
+describe("header batches", () => {
+  it("splits by count and by command-line length, and loses no file", () => {
+    const many = Array.from({ length: 250 }, (_, i) => `C:/in/${i}.oml`);
+    expect(headerBatches(many).map((b) => b.length)).toEqual([100, 100, 50]);
+    const long = Array.from({ length: 300 }, (_, i) => `C:/${"d".repeat(240)}/${i}.oml`);
+    const batches = headerBatches(long);
+    expect(batches.flat()).toEqual(long);
+    for (const b of batches) expect(b.reduce((n, f) => n + f.length + 3, 0)).toBeLessThanOrEqual(24_000);
+    expect(headerBatches([])).toEqual([]);
+  });
+
+  it("reads all headers in one call, and a broken file again on its own without failing the rest", async () => {
+    const w = new Workspace();
+    w.put("a.oml", { name: "APP_DEMO_A_BL" });
+    w.put("bad.oml", "not json");
+    w.put("c.oml", { name: "APP_DEMO_C_BL" });
+    const result = await w.import(["APP_DEMO_A_BL", "APP_DEMO_C_BL"]);
+    expect(w.calls.filter((c) => c.startsWith("inspect"))).toEqual(["inspect a.oml bad.oml c.oml", "inspect bad.oml"]);
+    expect(result).toMatchObject({ written: true, missing: [], failed: [{ file: "bad.oml" }] });
+  });
+
+  it("matches answers by path, not by position, and re-reads a file the batch left out", async () => {
+    const w = new Workspace();
+    for (const n of ["A", "B", "C"]) w.put(`${n}.oml`, { name: `APP_DEMO_${n}_BL` });
+    const run: OmlRunner = async (args) => {
+      const answer = await w.run(args);
+      return Array.isArray(answer) ? answer.reverse().slice(1) : answer;
+    };
+    const result = await w.import(["APP_DEMO_A_BL", "APP_DEMO_B_BL", "APP_DEMO_C_BL"], { run });
+    expect(result.modules.map((m) => [m.module, basename(m.file), m.key])).toEqual(
+      ["A", "B", "C"].map((n) => [`APP_DEMO_${n}_BL`, `${n}.oml`, `key-APP_DEMO_${n}_BL`])
+    );
+    expect(w.calls).toContain("inspect C.oml");
+  });
+
+  it("reads one file at a time when the batch call itself fails", async () => {
+    const w = new Workspace();
+    for (const n of ["A", "B"]) w.put(`${n}.oml`, { name: `APP_DEMO_${n}_BL` });
+    const run: OmlRunner = async (args) => {
+      if (args[0] === "inspect" && args.length > 3) throw new Error("no JSON output");
+      return w.run(args);
+    };
+    expect(await w.import(["APP_DEMO_A_BL", "APP_DEMO_B_BL"], { run })).toMatchObject({ written: true, failed: [] });
+  });
+});

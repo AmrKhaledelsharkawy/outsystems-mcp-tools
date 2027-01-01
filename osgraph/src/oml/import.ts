@@ -152,6 +152,69 @@ async function mapLimit<T, R>(items: T[], limit: number, work: (item: T) => Prom
   return results;
 }
 
+interface Header {
+  path?: string;
+  info?: { Name?: string; Key?: string; ContentHash?: string; ESpaceType?: string };
+  ui?: string;
+}
+
+/** Files per header call, and the total length of their paths: Windows refuses a command line over 32,767 characters. */
+const HEADER_BATCH_FILES = 100;
+const HEADER_BATCH_CHARS = 24_000;
+
+export function headerBatches(files: string[]): string[][] {
+  const batches: string[][] = [];
+  let chars = Infinity;
+  for (const file of files) {
+    // 3: the quotes and the space around each argument
+    if (chars + file.length + 3 > HEADER_BATCH_CHARS || batches[batches.length - 1].length >= HEADER_BATCH_FILES) {
+      batches.push([]);
+      chars = 0;
+    }
+    batches[batches.length - 1].push(file);
+    chars += file.length + 3;
+  }
+  return batches;
+}
+
+/**
+ * Reads many headers per reader process: starting the process costs far more than reading a header. An
+ * answer is matched to its file by the path it carries, never by position. A file without exactly one usable
+ * answer is read again on its own, so one broken file neither hides nor fails the others.
+ */
+async function readHeaders(run: OmlRunner, files: string[], parallel: number): Promise<Map<string, Header | Error>> {
+  const headers = new Map<string, Header | Error>();
+  const same = (path: string): string => (process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path));
+  await mapLimit(headerBatches(files), parallel, async (batch) => {
+    if (batch.length < 2) return;
+    let rows: Header[];
+    try {
+      rows = [await run(["inspect", "--header", ...batch])].flat() as Header[];
+    } catch {
+      return;
+    }
+    const byPath = new Map<string, Header[]>();
+    for (const row of rows) {
+      if (typeof row?.path === "string") byPath.set(same(row.path), [...(byPath.get(same(row.path)) ?? []), row]);
+    }
+    for (const file of batch) {
+      const answers = byPath.get(same(file)) ?? [];
+      if (answers.length === 1 && answers[0].info?.Name !== undefined) headers.set(file, answers[0]);
+    }
+  });
+  await mapLimit(files.filter((file) => !headers.has(file)), parallel, async (file) => {
+    try {
+      // one file answers with an object, several with an array
+      const header = ([await run(["inspect", "--header", file])].flat() as Header[])[0];
+      if (header?.info?.Name === undefined) throw new Error("header has no module name");
+      headers.set(file, header);
+    } catch (err) {
+      headers.set(file, err instanceof Error ? err : new Error(String(err)));
+    }
+  });
+  return headers;
+}
+
 async function ask(run: OmlRunner, file: string, query: string): Promise<ModuleModel> {
   const answer = (await run(["query", file, query, "--max-chars", "300000000", "--limit", "1000000"])) as {
     data?: { Root?: ModuleModel };
@@ -239,30 +302,26 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
     Array<{ file: string; key: string | null; contentHash: string | null; moduleType: string }>
   >();
   const candidates = omlFiles(inputDir);
-  await mapLimit(candidates, options.parallel ?? 4, async (file) => {
-    try {
-      // one file answers with an object, several with an array
-      const header = [await run(["inspect", "--header", file])].flat() as Array<{
-        info?: { Name?: string; Key?: string; ContentHash?: string; ESpaceType?: string };
-        ui?: string;
-      }>;
-      const info = header[0]?.info;
-      if (info?.Name === undefined) throw new Error("header has no module name");
-      const module = wanted.get(info.Name.toLowerCase());
-      if (module === undefined) return;
-      found.set(module, [
-        ...(found.get(module) ?? []),
-        {
-          file,
-          key: info.Key ?? null,
-          contentHash: info.ContentHash ?? null,
-          moduleType: header[0]?.ui ?? info.ESpaceType ?? "Unknown"
-        }
-      ]);
-    } catch (err) {
-      failed.push({ file: basename(file), message: err instanceof Error ? err.message : String(err) });
+  const headers = await readHeaders(run, candidates, options.parallel ?? 4);
+  for (const file of candidates) {
+    const header = headers.get(file)!;
+    if (header instanceof Error) {
+      failed.push({ file: basename(file), message: header.message });
+      continue;
     }
-  });
+    const info = header.info!;
+    const module = wanted.get(info.Name!.toLowerCase());
+    if (module === undefined) continue;
+    found.set(module, [
+      ...(found.get(module) ?? []),
+      {
+        file,
+        key: info.Key ?? null,
+        contentHash: info.ContentHash ?? null,
+        moduleType: header.ui ?? info.ESpaceType ?? "Unknown"
+      }
+    ]);
+  }
 
   const duplicates = [...found]
     .filter(([, files]) => files.length > 1)
