@@ -59,6 +59,8 @@ export type OsgraphErrorCode =
    * seconds, where a missing snapshot needs Service Studio and hours.
    */
   | "FLOWS_NOT_BUILT"
+  /** A build that must be complete found scope modules without a usable capture; nothing was written. */
+  | "CAPTURES_INCOMPLETE"
   /** `queryPath`: the pinned graphify executable could not be found (ENOENT). */
   | "GRAPHIFY_NOT_FOUND"
   /** `queryPath`: graphify exited non-zero for a reason other than an unknown node. */
@@ -98,6 +100,8 @@ export interface GraphCompleteness {
    * rather than reading as "complete, never rebuilt". Absent means the numbers were read.
    */
   completenessUnknown?: true;
+  /** Scope modules this snapshot was built without. Present only when there are any. */
+  missingModules?: string[];
 }
 
 /** Common envelope of every osgraph tool result. Exactly one of `result` / `error` is present. */

@@ -35,6 +35,22 @@ export interface ReextractOptions {
   /** Injectable for tests; defaults to reading `raw/` from disk. */
   readCapture?: (graphDir: string, scope: string, module: string) => RawModuleCapture;
   onProgress?: (line: string) => void;
+  /** Scope modules the caller already knows it has no data for. Recorded as missing, never read. */
+  absent?: string[];
+  /** Throw `IncompleteCapturesError`, before anything is written, when any other module has no usable capture. */
+  requireComplete?: boolean;
+}
+
+export class IncompleteCapturesError extends OsgraphToolError {
+  constructor(
+    scope: string,
+    readonly missing: FlowsArtifact["missingCaptures"]
+  ) {
+    super("CAPTURES_INCOMPLETE", `scope '${scope}': no usable raw capture for ${missing.map((m) => m.module).join(", ")}`, {
+      scope,
+      missingCaptures: missing
+    });
+  }
 }
 
 export interface ReextractResult {
@@ -123,7 +139,8 @@ function textsFrom(capture: RawModuleCapture): Parameters<typeof extractModule>[
  * Runs the offline pass. Throws `FLOWS_NOT_BUILT` when **no** scope module has a usable capture —
  * there is nothing to extract and writing an empty snapshot over a good one would be the exact
  * silent-wrong-answer failure ADR-0011 forbids. A scope that is only *partly* captured still writes,
- * with every missing module named in `missingCaptures`.
+ * with every missing module named in `missingCaptures` and in `meta.json`, so no reader of the snapshot
+ * can take it for a complete one. `requireComplete` refuses instead.
  */
 export function reextractScope(options: ReextractOptions): ReextractResult {
   const { scope, graphDir, snapshotPath, rules } = options;
@@ -139,6 +156,10 @@ export function reextractScope(options: ReextractOptions): ReextractResult {
   const missing: FlowsArtifact["missingCaptures"] = [];
 
   const seen = new Set<string>();
+  for (const name of options.absent ?? []) {
+    seen.add(name.toLowerCase());
+    missing.push({ module: name, code: "NOT_IMPORTED", message: "the import had no usable file or read for this module" });
+  }
   for (const name of scope.modules) {
     const key = name.toLowerCase();
     if (seen.has(key)) continue;
@@ -179,6 +200,9 @@ export function reextractScope(options: ReextractOptions): ReextractResult {
     );
   }
 
+  const unusable = missing.slice(options.absent?.length ?? 0);
+  if (options.requireComplete === true && unusable.length > 0) throw new IncompleteCapturesError(scope.name, unusable);
+
   if (extracted.length === 0) {
     throw new OsgraphToolError(
       "FLOWS_NOT_BUILT",
@@ -200,6 +224,7 @@ export function reextractScope(options: ReextractOptions): ReextractResult {
   // must carry the same note a live rebuild would have written, so partial never looks complete.
   const skippedKinds = [...new Set([...captures.values()].flatMap((c) => c.manifest.skippedKinds ?? []))].sort();
   if (skippedKinds.length > 0) built.meta.skippedKinds = skippedKinds;
+  if (missing.length > 0) built.meta.missingModules = missing.map((m) => m.module).sort();
   mkdirSync(dirname(snapshotPath), { recursive: true });
   writeSnapshot(snapshotPath, built.snapshot, built.meta);
 
@@ -208,7 +233,8 @@ export function reextractScope(options: ReextractOptions): ReextractResult {
     scope: scope.name,
     modules: scope.modules,
     builtAt: now().toISOString(),
-    graphRebuiltAt: built.meta.rebuiltAt
+    graphRebuiltAt: built.meta.rebuiltAt,
+    absent: missing
   });
   const flowsPath = writeFlows(snapshotPath, flows);
 
@@ -241,7 +267,7 @@ export function reextractScope(options: ReextractOptions): ReextractResult {
     unknownNodeCount: flows.unknownNodeCount,
     unknownNodeTypes: flows.unknownNodeTypes,
     parseErrorCount: flows.parseErrorCount,
-    missingCaptures: missing.concat(flows.missingCaptures.filter((m) => !missing.some((x) => x.module === m.module))),
+    missingCaptures: flows.missingCaptures,
     durationMs: Date.now() - startedAt
   };
 }

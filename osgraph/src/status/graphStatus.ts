@@ -42,11 +42,13 @@ export interface GraphStatusResult {
     /** Set only for snapshots finalized from a staged rebuild: oldest / newest module read. */
     stagedFrom: string | null;
     stagedTo: string | null;
+    /** Scope modules the snapshot was built without. Absent when there are none. */
+    missingModules?: string[];
   };
   completeness: {
     scopeModuleCount: number;
     capturedModuleCount: number;
-    /** Scope modules with no usable raw capture, by name, in scope-file order. */
+    /** Scope modules with no usable raw capture, or that the snapshot was built without, in scope-file order. */
     missingModules: string[];
     complete: boolean;
     /** Sum of `skippedCount` over captured modules. */
@@ -120,17 +122,18 @@ function moduleStatus(manifest: RawManifest): ModuleStatus {
 
 function readSnapshotFacts(graphDir: string, scope: string): GraphStatusResult["snapshot"] {
   const paths = resolveScopeArtifactPaths(graphDir, scope);
-  const out = {
+  const out: GraphStatusResult["snapshot"] = {
     present: existsSync(paths.graph),
-    builtAt: null as string | null,
-    stagedFrom: null as string | null,
-    stagedTo: null as string | null
+    builtAt: null,
+    stagedFrom: null,
+    stagedTo: null
   };
   try {
     const meta = JSON.parse(readFileSync(paths.meta, "utf8")) as Record<string, unknown>;
     if (typeof meta.rebuiltAt === "string") out.builtAt = meta.rebuiltAt;
     if (typeof meta.stagedFrom === "string") out.stagedFrom = meta.stagedFrom;
     if (typeof meta.stagedTo === "string") out.stagedTo = meta.stagedTo;
+    if (Array.isArray(meta.missingModules) && meta.missingModules.length > 0) out.missingModules = meta.missingModules as string[];
   } catch {
     /* no or unreadable meta.json: builtAt stays null */
   }
@@ -147,12 +150,14 @@ export function computeGraphStatus(graphDir: string, scope: string, scopeModules
   }
   const modules: ModuleStatus[] = [];
   const missing: string[] = [];
+  const snapshot = readSnapshotFacts(graphDir, scope);
+  // A capture can exist although the snapshot was built without the module (a partial import).
+  const leftOut = new Set(snapshot.missingModules ?? []);
   const seen = new Set<LoadedManifest>();
   for (const name of scopeModules) {
     const hit = byName.get(name);
-    if (hit === undefined) {
-      missing.push(name);
-    } else if (!seen.has(hit)) {
+    if (hit === undefined || leftOut.has(name)) missing.push(name);
+    if (hit !== undefined && !seen.has(hit)) {
       seen.add(hit);
       modules.push(moduleStatus(hit.manifest));
     }
@@ -160,7 +165,7 @@ export function computeGraphStatus(graphDir: string, scope: string, scopeModules
   modules.sort((a, b) => (a.module < b.module ? -1 : a.module > b.module ? 1 : 0));
   return {
     scope,
-    snapshot: readSnapshotFacts(graphDir, scope),
+    snapshot,
     completeness: {
       scopeModuleCount: scopeModules.length,
       capturedModuleCount: modules.length,
@@ -185,7 +190,8 @@ export function formatGraphStatus(r: GraphStatusResult): string {
     `  modules ${c.capturedModuleCount}/${c.scopeModuleCount} captured (${c.complete ? "complete" : "INCOMPLETE"}), ` +
       `${c.totalSkipped} skipped, ${c.totalReferencedOnly} referenced-only`
   );
-  for (const m of c.missingModules) lines.push(`  NO CAPTURE  ${m}`);
+  const leftOut = new Set(r.snapshot.missingModules ?? []);
+  for (const m of c.missingModules) lines.push(`  ${leftOut.has(m) ? "NOT IN SNAPSHOT" : "NO CAPTURE"}  ${m}`);
   for (const m of r.modules) {
     lines.push(
       `  ${m.module}  captured ${m.capturedAt}  version ${m.moduleVersion}` +

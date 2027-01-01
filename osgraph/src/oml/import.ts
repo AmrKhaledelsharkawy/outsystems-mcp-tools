@@ -11,7 +11,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { resolveScopeSnapshotPath, writeFileAtomic } from "../graph/index.js";
 import type { LayerRules } from "../layers/rules.js";
 import { rawManifestPath } from "../rebuild/raw.js";
-import { reextractScope } from "../reextract.js";
+import { IncompleteCapturesError, reextractScope, type ReextractResult } from "../reextract.js";
 import { OsgraphToolError } from "../errors.js";
 import {
   ADAPTER_SCHEMA_VERSION,
@@ -443,19 +443,39 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
   for (const module of timedOut) await capture(module, true);
 
   const order = new Map(scope.modules.map((m, i) => [m, i]));
-  modules.sort((a, b) => order.get(a.module)! - order.get(b.module)!);
-
-  // missing input must not silently delete edges
-  if (modules.length === 0 || (missing.length > 0 && options.allowPartial !== true)) {
-    return { ...base, written: false, modules, ...NO_COUNTS };
+  let built: ReextractResult | undefined;
+  for (let repaired = false; built === undefined; repaired = true) {
+    modules.sort((a, b) => order.get(a.module)! - order.get(b.module)!);
+    // missing input must not silently delete edges
+    if (modules.length === 0 || (missing.length > 0 && options.allowPartial !== true)) {
+      return { ...base, written: false, modules, ...NO_COUNTS };
+    }
+    try {
+      built = reextractScope({
+        scope,
+        graphDir: outDir,
+        snapshotPath: resolveScopeSnapshotPath(outDir, scope.name),
+        rules,
+        now,
+        absent: missing,
+        requireComplete: true
+      });
+    } catch (err) {
+      if (!(err instanceof IncompleteCapturesError) || repaired) throw err;
+      // A saved capture passed the quick check (right file, reader and layout) but cannot be read back:
+      // take it again from the module file instead of building a graph without the module.
+      const again = err.missing.map((m) => m.module);
+      for (const module of again) {
+        log(`import-oml: the saved capture of ${module} is unusable, reading the module again`);
+        current.delete(module);
+        modules.splice(modules.findIndex((m) => m.module === module), 1);
+        done--;
+      }
+      changed.push(...again.filter((m) => !stale.includes(m)));
+      base.unchanged = current.size;
+      await mapLimit(again, options.parallel ?? 4, (module) => capture(module, true));
+    }
   }
-  const built = reextractScope({
-    scope: { name: scope.name, modules: modules.map((m) => m.module) },
-    graphDir: outDir,
-    snapshotPath: resolveScopeSnapshotPath(outDir, scope.name),
-    rules,
-    now
-  });
   writeFileAtomic(
     previousPath,
     `${JSON.stringify({ source: "oml", omlVersion, adapterSchema: ADAPTER_SCHEMA_VERSION, missing, modules }, null, 2)}\n`

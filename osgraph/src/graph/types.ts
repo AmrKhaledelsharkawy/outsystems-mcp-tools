@@ -96,4 +96,6 @@ export interface SnapshotMeta {
    * only when non-empty: a snapshot built with the default configuration has no such key.
    */
   skippedKinds?: string[];
+  /** Scope modules the snapshot was built without, sorted. Present only when non-empty. */
+  missingModules?: string[];
 }

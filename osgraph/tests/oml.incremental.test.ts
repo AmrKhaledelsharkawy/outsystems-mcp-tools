@@ -2,12 +2,16 @@
  * `import-oml` over a fake reader: header batches, read order, capture identity, the build cache and
  * incomplete graphs. Every module name and text is synthetic and built in memory.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadLayerRules } from "../src/layers/rules.js";
+import { readGraphCompleteness } from "../src/graph/io.js";
 import { headerBatches, importOml, type ImportOptions, type ImportResult, type OmlRunner } from "../src/oml/import.js";
+import { rawModuleDir } from "../src/rebuild/raw.js";
+import { reextractScope } from "../src/reextract.js";
+import { computeGraphStatus } from "../src/status/graphStatus.js";
 
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -68,7 +72,6 @@ class Workspace {
     }
   }
   run: OmlRunner = async (args) => {
-    const { readFileSync } = await import("node:fs");
     if (args[0] === "version") return this.version;
     const files = args[0] === "inspect" ? args.slice(2) : [args[1]];
     this.calls.push(`${args[0]} ${files.map((f) => basename(f)).join(" ")}`);
@@ -90,6 +93,15 @@ class Workspace {
       now: () => new Date("2026-12-31T00:00:00.000Z"),
       ...extra
     });
+  }
+  /** One written artifact: `graph.json`, `flows.json` or `meta.json`. */
+  file(name: string): string {
+    return readFileSync(join(this.out, "s", name), "utf8");
+  }
+  /** `source module > target` of every call edge. */
+  edges(): string[] {
+    const { links } = JSON.parse(this.file("graph.json")) as { links: Array<{ source: string; target: string; relation: string }> };
+    return links.filter((l) => l.relation === "calls").map((l) => `${l.source.split("/")[2]} > ${l.target.slice("osgraph://".length)}`);
   }
   queried(): string[] {
     return this.calls.filter((c) => c.startsWith("query")).map((c) => c.slice(6));
@@ -151,5 +163,78 @@ describe("read order", () => {
     const result = await w.import(["APP_DEMO_A_BL", "APP_DEMO_B_BL", "APP_DEMO_C_BL"]);
     expect(w.queried()).toEqual(["large.oml", "middle.oml", "small.oml"]);
     expect(result.modules.map((m) => m.module)).toEqual(["APP_DEMO_A_BL", "APP_DEMO_B_BL", "APP_DEMO_C_BL"]);
+  });
+});
+
+describe("an incomplete graph", () => {
+  const A = "APP_DEMO_A_BL";
+  const B = "APP_DEMO_B_BL";
+  const two = async (): Promise<Workspace> => {
+    const w = new Workspace();
+    w.put("a.oml", { name: A, calls: `${B}/Go` });
+    w.put("b.oml", { name: B });
+    await w.import([A, B]);
+    w.calls = [];
+    return w;
+  };
+  const text = (w: Workspace, module: string): string => join(rawModuleDir(w.out, "s", module), "ServerAction", "Go.txt");
+
+  it("is not built from a damaged or missing saved capture: that module is read again", async () => {
+    for (const damage of [(f: string) => rmSync(f), (f: string) => writeFileSync(f, "tampered")]) {
+      const w = await two();
+      const graph = w.file("graph.json");
+      const flows = w.file("flows.json");
+      damage(text(w, B));
+      const result = await w.import([A, B]);
+      expect(w.queried()).toEqual(["b.oml"]);
+      expect(result).toMatchObject({ written: true, changed: [B], unchanged: 1, missing: [] });
+      expect(result.modules.map((m) => [m.module, m.cached])).toEqual([[A, true], [B, false]]);
+      expect([w.file("graph.json"), w.file("flows.json")]).toEqual([graph, flows]);
+    }
+  });
+
+  it("leaves the previous graph alone when the module cannot be read again either", async () => {
+    const w = await two();
+    const graph = w.file("graph.json");
+    rmSync(text(w, B));
+    const run: OmlRunner = async (args) => {
+      if (args[0] === "query") throw new Error("no answer");
+      return w.run(args);
+    };
+    expect(await w.import([A, B], { run })).toMatchObject({ written: false, missing: [B] });
+    expect(w.file("graph.json")).toBe(graph);
+  });
+
+  it("names the missing modules in the metadata, the tool envelope, the flows and the status", async () => {
+    const w = await two();
+    w.drop("b.oml"); // its old capture stays on disk
+    expect(await w.import([A, B], { allowPartial: true })).toMatchObject({ written: true, missing: [B] });
+    const graphPath = join(w.out, "s", "graph.json");
+    expect(readGraphCompleteness(graphPath).missingModules).toEqual([B]);
+    const flows = JSON.parse(w.file("flows.json")) as { missingCaptures: Array<{ module: string; code: string }> };
+    expect(flows.missingCaptures).toEqual([expect.objectContaining({ module: B, code: "NOT_IMPORTED" })]);
+    expect(computeGraphStatus(w.out, "s", [A, B]).completeness).toMatchObject({ complete: false, missingModules: [B] });
+
+    w.put("b.oml", { name: B });
+    await w.import([A, B]);
+    expect(readGraphCompleteness(graphPath)).not.toHaveProperty("missingModules");
+    expect(computeGraphStatus(w.out, "s", [A, B]).completeness.complete).toBe(true);
+  });
+
+  it("is refused by requireComplete before anything is written", async () => {
+    const w = await two();
+    const before = w.file("meta.json");
+    rmSync(text(w, B));
+    const options = {
+      scope: { name: "s", modules: [A, B] },
+      graphDir: w.out,
+      snapshotPath: join(w.out, "s", "graph.json"),
+      rules: loadLayerRules()
+    };
+    expect(() => reextractScope({ ...options, requireComplete: true })).toThrowError(
+      expect.objectContaining({ code: "CAPTURES_INCOMPLETE" })
+    );
+    expect(w.file("meta.json")).toBe(before);
+    expect(existsSync(join(w.out, "s", "flows.json"))).toBe(true);
   });
 });

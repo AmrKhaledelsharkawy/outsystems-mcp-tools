@@ -152,11 +152,16 @@ export function stripVolatile(snapshot: Snapshot): Snapshot {
   return copy;
 }
 
+function missingFrom(meta: SnapshotMeta | null): Pick<GraphCompleteness, "missingModules"> {
+  return Array.isArray(meta?.missingModules) && meta.missingModules.length > 0 ? { missingModules: meta.missingModules } : {};
+}
+
 /** OSG-011 completeness from a snapshot plus its meta (null meta → no timestamp). */
 export function graphCompleteness(snapshot: Snapshot, meta: SnapshotMeta | null): GraphCompleteness {
   return {
     skippedCount: snapshot.graph.osgraph.skipped.length,
-    lastRebuildAt: meta?.rebuiltAt ?? null
+    lastRebuildAt: meta?.rebuiltAt ?? null,
+    ...missingFrom(meta)
   };
 }
 
@@ -176,7 +181,7 @@ export function readGraphCompleteness(graphPath: string): GraphCompleteness {
   try {
     const meta = readMeta(graphPath);
     if (meta && typeof meta.skippedCount === "number" && typeof meta.rebuiltAt === "string") {
-      return { skippedCount: meta.skippedCount, lastRebuildAt: meta.rebuiltAt };
+      return { skippedCount: meta.skippedCount, lastRebuildAt: meta.rebuiltAt, ...missingFrom(meta) };
     }
     if (meta) return UNKNOWN_COMPLETENESS;
     const snapshot = readSnapshot(graphPath);

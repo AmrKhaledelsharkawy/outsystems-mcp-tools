@@ -123,6 +123,8 @@ export interface BuildScopeFlowsOptions {
   modules: string[];
   builtAt: string;
   graphRebuiltAt: string | null;
+  /** Modules already found to have no usable capture: recorded, not read again. */
+  absent?: FlowsArtifact["missingCaptures"];
   /** Injectable for tests; defaults to reading `raw/` from disk. */
   readCapture?: (graphDir: string, scope: string, module: string) => RawModuleCapture;
 }
@@ -136,10 +138,10 @@ export function buildScopeFlows(options: BuildScopeFlowsOptions): FlowsArtifact 
   const read = options.readCapture ?? readRawModule;
   const modules: ModuleFlows[] = [];
   const perModule: ModuleFlowsSummary[] = [];
-  const missingCaptures: FlowsArtifact["missingCaptures"] = [];
+  const missingCaptures: FlowsArtifact["missingCaptures"] = [...(options.absent ?? [])];
   const unknownNodeTypes = new Set<string>();
 
-  const seen = new Set<string>();
+  const seen = new Set<string>(missingCaptures.map((m) => m.module.toLowerCase()));
   for (const name of options.modules) {
     const key = name.toLowerCase();
     if (seen.has(key)) continue;
