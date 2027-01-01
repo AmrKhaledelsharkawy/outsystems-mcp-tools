@@ -74,6 +74,30 @@ export function createOmlRunner(executable: string): OmlRunner {
     });
 }
 
+/**
+ * Identifies the reader build by content: the executable and the DLLs beside it. Its version text alone
+ * does not change for a rebuilt or patched reader.
+ */
+export function fingerprintReader(executable: string): string {
+  const dir = dirname(executable);
+  const files = readdirSync(dir).filter((f) => f === basename(executable) || f.toLowerCase().endsWith(".dll"));
+  const hash = createHash("sha256");
+  for (const file of files.sort()) {
+    hash.update(`${file}\n${createHash("sha256").update(readFileSync(join(dir, file))).digest("hex")}\n`);
+  }
+  return hash.digest("hex");
+}
+
+/** What a saved capture was taken from and with. The last two are absent in captures older than this record. */
+interface CaptureSource {
+  sha256: string;
+  omlVersion: string;
+  adapterSchema: number;
+  readerFingerprint?: string;
+  /** The Service Studio build whose renderer wrote the code. */
+  studioVersion?: string;
+}
+
 export interface ImportOptions {
   scope: { name: string; modules: string[] };
   inputDir: string;
@@ -82,6 +106,8 @@ export interface ImportOptions {
   liveGraphDir?: string;
   rules: LayerRules;
   run: OmlRunner;
+  /** `fingerprintReader(...)` of the executable behind `run`. */
+  readerFingerprint?: string;
   dryRun?: boolean;
   /** Write a graph although scope modules have no usable file. */
   allowPartial?: boolean;
@@ -112,6 +138,8 @@ export interface ImportResult {
   added: string[];
   changed: string[];
   unchanged: number;
+  /** Reused captures that do not say which reader build or Service Studio build they were taken with. */
+  unverified: string[];
   nodeCount: number;
   edgeCount: number;
   violationCount: number;
@@ -292,7 +320,10 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
   }
   if (!existsSync(inputDir)) throw new OsgraphToolError("OML_INPUT_MISSING", `no such folder: ${inputDir}`, {});
 
-  const omlVersion = String(((await run(["version"])) as { oml?: string }).oml ?? "unknown");
+  const version = (await run(["version"])) as { oml?: string; serviceStudio?: string };
+  const omlVersion = String(version.oml ?? "unknown");
+  const { readerFingerprint } = options;
+  const studioVersion = typeof version.serviceStudio === "string" ? version.serviceStudio : undefined;
   const wanted = new Map(scope.modules.map((m) => [m.toLowerCase(), m]));
   const failed: ImportResult["failed"] = [];
 
@@ -343,14 +374,24 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
     usable.map((m) => [m, createHash("sha256").update(readFileSync(found.get(m)![0].file)).digest("hex")])
   );
   // A module is current when its own saved capture was taken from this exact file by this reader and
-  // layout. The record in import.json is written only when a whole run succeeds, so it cannot be the
+  // layout. The code itself is rendered by Service Studio's own tool, so another Studio build is another
+  // renderer. A capture too old to name its reader or Studio build is still used, and reported. The record in import.json is written only when a whole run succeeds, so it cannot be the
   // test: a run that dies on one module would otherwise throw away every module it had finished.
   const sourcePath = (m: string): string => join(dirname(rawManifestPath(outDir, scope.name, m)), "source.json");
+  const unverified: string[] = [];
   const isCurrent = (m: string): boolean => {
     if (!existsSync(rawManifestPath(outDir, scope.name, m)) || !existsSync(sourcePath(m))) return false;
     try {
-      const s = JSON.parse(readFileSync(sourcePath(m), "utf8")) as { sha256?: string; omlVersion?: string; adapterSchema?: number };
-      return s.sha256 === hashes.get(m) && s.omlVersion === omlVersion && s.adapterSchema === ADAPTER_SCHEMA_VERSION;
+      const s = JSON.parse(readFileSync(sourcePath(m), "utf8")) as Partial<CaptureSource>;
+      if (s.sha256 !== hashes.get(m) || s.omlVersion !== omlVersion || s.adapterSchema !== ADAPTER_SCHEMA_VERSION) return false;
+      let known = true;
+      for (const [recorded, now] of [[s.readerFingerprint, readerFingerprint], [s.studioVersion, studioVersion]]) {
+        if (now === undefined) continue;
+        if (recorded === undefined) known = false;
+        else if (recorded !== now) return false;
+      }
+      if (!known) unverified.push(m);
+      return true;
     } catch {
       return false;
     }
@@ -368,7 +409,8 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
     failed,
     added,
     changed,
-    unchanged: current.size
+    unchanged: current.size,
+    unverified
   };
   if (options.dryRun === true) {
     return { ...base, written: false, modules: [], ...NO_COUNTS };
@@ -417,7 +459,7 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
         });
         writeFileSync(
           sourcePath(module),
-          `${JSON.stringify({ sha256, omlVersion, adapterSchema: ADAPTER_SCHEMA_VERSION })}\n`,
+          `${JSON.stringify({ sha256, omlVersion, adapterSchema: ADAPTER_SCHEMA_VERSION, readerFingerprint, studioVersion } satisfies CaptureSource)}\n`,
           "utf8"
         );
       }
@@ -468,6 +510,7 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
       for (const module of again) {
         log(`import-oml: the saved capture of ${module} is unusable, reading the module again`);
         current.delete(module);
+        if (unverified.includes(module)) unverified.splice(unverified.indexOf(module), 1);
         modules.splice(modules.findIndex((m) => m.module === module), 1);
         done--;
       }
@@ -478,7 +521,7 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
   }
   writeFileAtomic(
     previousPath,
-    `${JSON.stringify({ source: "oml", omlVersion, adapterSchema: ADAPTER_SCHEMA_VERSION, missing, modules }, null, 2)}\n`
+    `${JSON.stringify({ source: "oml", omlVersion, readerFingerprint, studioVersion, adapterSchema: ADAPTER_SCHEMA_VERSION, missing, modules }, null, 2)}\n`
   );
   return {
     ...base,

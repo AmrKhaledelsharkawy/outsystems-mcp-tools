@@ -8,7 +8,7 @@ import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadLayerRules } from "../src/layers/rules.js";
 import { readGraphCompleteness } from "../src/graph/io.js";
-import { headerBatches, importOml, type ImportOptions, type ImportResult, type OmlRunner } from "../src/oml/import.js";
+import { fingerprintReader, headerBatches, importOml, type ImportOptions, type ImportResult, type OmlRunner } from "../src/oml/import.js";
 import { rawModuleDir } from "../src/rebuild/raw.js";
 import { reextractScope } from "../src/reextract.js";
 import { computeGraphStatus } from "../src/status/graphStatus.js";
@@ -236,5 +236,51 @@ describe("an incomplete graph", () => {
     );
     expect(w.file("meta.json")).toBe(before);
     expect(existsSync(join(w.out, "s", "flows.json"))).toBe(true);
+  });
+});
+
+describe("capture identity", () => {
+  const A = "APP_DEMO_A_BL";
+  const setup = async (): Promise<Workspace> => {
+    const w = new Workspace();
+    w.put("a.oml", { name: A });
+    await w.import([A], { readerFingerprint: "r1" });
+    w.calls = [];
+    return w;
+  };
+
+  it("reuses a capture of the same file, reader build and Service Studio build", async () => {
+    const w = await setup();
+    expect(await w.import([A], { readerFingerprint: "r1" })).toMatchObject({ unchanged: 1, unverified: [] });
+    expect(w.queried()).toEqual([]);
+  });
+
+  it("reads again after the reader build or the Service Studio build changed", async () => {
+    const w = await setup();
+    await w.import([A], { readerFingerprint: "r2" });
+    w.version = { oml: "2.10.0", serviceStudio: "11.2" };
+    await w.import([A], { readerFingerprint: "r2" });
+    expect(w.queried()).toEqual(["a.oml", "a.oml"]);
+  });
+
+  it("keeps an older capture that records neither, and says so", async () => {
+    const w = await setup();
+    const path = join(rawModuleDir(w.out, "s", A), "source.json");
+    const { sha256, omlVersion, adapterSchema } = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    writeFileSync(path, JSON.stringify({ sha256, omlVersion, adapterSchema }));
+    expect(await w.import([A], { readerFingerprint: "r1" })).toMatchObject({ unchanged: 1, unverified: [A] });
+    expect(w.queried()).toEqual([]);
+  });
+
+  it("fingerprints the executable and its libraries, and nothing else in the folder", () => {
+    const w = new Workspace();
+    const exe = join(w.root, "reader.exe");
+    writeFileSync(exe, "launcher");
+    writeFileSync(join(w.root, "core.dll"), "v1");
+    const before = fingerprintReader(exe);
+    writeFileSync(join(w.root, "notes.txt"), "anything");
+    expect(fingerprintReader(exe)).toBe(before);
+    writeFileSync(join(w.root, "core.dll"), "v2");
+    expect(fingerprintReader(exe)).not.toBe(before);
   });
 });
