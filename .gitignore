@@ -38,6 +38,7 @@ osgraph/tests/*
 !osgraph/tests/graph.test.ts
 !osgraph/tests/graphify.test.ts
 !osgraph/tests/layers.test.ts
+!osgraph/tests/moduleFacts.test.ts
 !osgraph/tests/oml.incremental.test.ts
 !osgraph/tests/progress.discover.test.ts
 !osgraph/tests/progress.server.test.ts

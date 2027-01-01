@@ -5,12 +5,13 @@
  */
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { freemem } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { resolveScopeSnapshotPath, writeFileAtomic } from "../graph/index.js";
 import type { LayerRules } from "../layers/rules.js";
-import { rawManifestPath } from "../rebuild/raw.js";
+import { BuildCache, buildDigest, buildModule, type ModuleBuild } from "../buildCache.js";
+import { rawManifestPath, readRawModule } from "../rebuild/raw.js";
 import { IncompleteCapturesError, reextractScope, type ReextractResult } from "../reextract.js";
 import { OsgraphToolError } from "../errors.js";
 import {
@@ -25,6 +26,7 @@ import {
   type ModuleModel,
   type SkippedRead
 } from "./capture.js";
+import { chooseSample, knownDifferent, rememberDifferent, type SampleCandidate } from "./rendererCheck.js";
 
 const OML_TIMEOUT_MS = 300_000;
 const OML_MAX_BYTES = 400 * 1024 * 1024;
@@ -94,8 +96,10 @@ interface CaptureSource {
   omlVersion: string;
   adapterSchema: number;
   readerFingerprint?: string;
-  /** The Service Studio build whose renderer wrote the code. */
+  /** The Service Studio build whose renderer wrote the code, or that a sample showed renders it alike. */
   studioVersion?: string;
+  /** Set when the capture was kept after such a check: the build that really rendered it. */
+  renderedBy?: string;
 }
 
 export interface ImportOptions {
@@ -127,6 +131,19 @@ export interface ImportedModule {
   cached: boolean;
 }
 
+export interface RendererCheck {
+  /** The build that rendered the saved captures; `"unknown"` for captures that do not record one. */
+  from: string;
+  to: string;
+  captures: number;
+  /** Modules read again and compared; 0 when an earlier run already found a difference. */
+  sampled: number;
+  /** True: the other captures are kept and recorded as checked. False: all of them were read again. */
+  identical: boolean;
+  /** Sampled modules whose content differs. */
+  differing: string[];
+}
+
 export interface ImportResult {
   scope: string;
   outDir: string;
@@ -140,8 +157,8 @@ export interface ImportResult {
   added: string[];
   changed: string[];
   unchanged: number;
-  /** Reused captures that do not say which reader build or Service Studio build they were taken with. */
-  unverified: string[];
+  /** One per other Service Studio build that saved captures came from. */
+  rendererChecks: RendererCheck[];
   nodeCount: number;
   edgeCount: number;
   violationCount: number;
@@ -377,22 +394,23 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
   );
   // A module is current when its own saved capture was taken from this exact file by this reader and
   // layout. The code itself is rendered by Service Studio's own tool, so another Studio build is another
-  // renderer. A capture too old to name its reader or Studio build is still used, and reported. The record in import.json is written only when a whole run succeeds, so it cannot be the
-  // test: a run that dies on one module would otherwise throw away every module it had finished.
+  // renderer: such a capture, or one too old to name its builds, is not stale but has to be checked below.
+  // The record in import.json is written only when a whole run succeeds, so it cannot be the test: a run that
+  // dies on one module would otherwise throw away every module it had finished.
   const sourcePath = (m: string): string => join(dirname(rawManifestPath(outDir, scope.name, m)), "source.json");
-  const unverified: string[] = [];
+  const otherRenderer = new Map<string, string>();
+  const renderedBy = new Map<string, string>();
   const isCurrent = (m: string): boolean => {
     if (!existsSync(rawManifestPath(outDir, scope.name, m)) || !existsSync(sourcePath(m))) return false;
     try {
       const s = JSON.parse(readFileSync(sourcePath(m), "utf8")) as Partial<CaptureSource>;
       if (s.sha256 !== hashes.get(m) || s.omlVersion !== omlVersion || s.adapterSchema !== ADAPTER_SCHEMA_VERSION) return false;
-      let known = true;
-      for (const [recorded, now] of [[s.readerFingerprint, readerFingerprint], [s.studioVersion, studioVersion]]) {
-        if (now === undefined) continue;
-        if (recorded === undefined) known = false;
-        else if (recorded !== now) return false;
+      if (readerFingerprint !== undefined && s.readerFingerprint !== undefined && s.readerFingerprint !== readerFingerprint) return false;
+      const unnamed = s.studioVersion === undefined || (readerFingerprint !== undefined && s.readerFingerprint === undefined);
+      if (studioVersion !== undefined && (unnamed || s.studioVersion !== studioVersion)) {
+        otherRenderer.set(m, unnamed ? "unknown" : s.studioVersion!);
+        renderedBy.set(m, s.renderedBy ?? s.studioVersion ?? "unknown");
       }
-      if (!known) unverified.push(m);
       return true;
     } catch {
       return false;
@@ -412,7 +430,7 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
     added,
     changed,
     unchanged: current.size,
-    unverified
+    rendererChecks: [] as RendererCheck[]
   };
   if (options.dryRun === true) {
     return { ...base, written: false, modules: [], ...NO_COUNTS };
@@ -430,6 +448,27 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
     if (existsSync(timingsPath) && statSync(timingsPath).size > 1_000_000) writeFileSync(timingsPath, "");
     appendFileSync(timingsPath, `${JSON.stringify(line)}\n`, "utf8");
   };
+  const writeSource = (module: string, renderedBy?: string): void =>
+    writeFileAtomic(
+      sourcePath(module),
+      `${JSON.stringify({
+        sha256: hashes.get(module)!,
+        omlVersion,
+        adapterSchema: ADAPTER_SCHEMA_VERSION,
+        readerFingerprint,
+        studioVersion,
+        renderedBy
+      } satisfies CaptureSource)}\n`
+    );
+  const scopeDir = join(outDir, scope.name);
+  const cache = options.buildCache === false ? undefined : new BuildCache(outDir, scope.name);
+  const saved = (m: string): ModuleBuild => {
+    const raw = readRawModule(outDir, scope.name, m);
+    return cache?.build(raw) ?? buildModule(raw);
+  };
+  /** Sampled modules: the digest of the saved capture, and whether the new read gave the same. */
+  const sample = new Map<string, { from: string; digest: string; same?: boolean }>();
+
   const capture = async (module: string, lastTry: boolean): Promise<void> => {
     const { file, key, contentHash, moduleType } = found.get(module)![0];
     const sha256 = hashes.get(module)!;
@@ -449,8 +488,7 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
           throw err;
         }
         note("ok");
-        writeCapture({
-          graphDir: outDir,
+        const content = {
           scope: scope.name,
           module,
           moduleType,
@@ -458,12 +496,18 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
           moduleVersion: contentHash,
           capturedAt: now().toISOString(),
           ...read
-        });
-        writeFileSync(
-          sourcePath(module),
-          `${JSON.stringify({ sha256, omlVersion, adapterSchema: ADAPTER_SCHEMA_VERSION, readerFingerprint, studioVersion } satisfies CaptureSource)}\n`,
-          "utf8"
-        );
+        };
+        const check = sample.get(module);
+        if (check !== undefined) {
+          // Compared, and a difference remembered, before the saved capture is replaced: a run that stops in
+          // between must not leave the next one to sample only modules that happen to agree.
+          const aside = join(scopeDir, "renderer-check");
+          writeCapture({ graphDir: aside, ...content });
+          check.same = buildDigest(buildModule(readRawModule(aside, scope.name, module))) === check.digest;
+          if (!check.same) rememberDifferent(scopeDir, studioVersion!, check.from);
+        }
+        writeCapture({ graphDir: outDir, ...content });
+        writeSource(module);
       }
       modules.push({ module, file, sha256, key, contentHash, cached });
     } catch (err) {
@@ -482,9 +526,50 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
   // results are put back in scope order below.
   const size = new Map(usable.map((m) => [m, statSync(found.get(m)![0].file).size]));
   const bySize = [...usable].sort((a, b) => size.get(b)! - size.get(a)!);
-  await mapLimit(bySize, options.parallel ?? 4, (module) => capture(module, false));
-  // one at a time: the usual cause is too many large modules loaded at once
-  for (const module of timedOut) await capture(module, true);
+  const captureAll = async (names: string[]): Promise<void> => {
+    await mapLimit(names, options.parallel ?? 4, (module) => capture(module, false));
+    // one at a time: the usual cause is too many large modules loaded at once
+    for (const module of timedOut.splice(0)) await capture(module, true);
+  };
+
+  const groups = new Map<string, string[]>();
+  for (const [m, from] of otherRenderer) groups.set(from, [...(groups.get(from) ?? []), m]);
+  const different = studioVersion === undefined ? new Set<string>() : knownDifferent(scopeDir, studioVersion);
+  const waiting = new Set<string>();
+  for (const [from, members] of groups) {
+    const candidates: SampleCandidate[] = [];
+    for (const m of members) {
+      try {
+        if (!different.has(from)) candidates.push({ module: m, bytes: size.get(m)!, features: saved(m).features });
+      } catch {
+        current.delete(m); // cannot be read back: taken again like any other
+      }
+    }
+    const chosen = chooseSample(candidates);
+    for (const m of chosen) sample.set(m, { from, digest: buildDigest(saved(m)) });
+    for (const m of different.has(from) ? members : chosen) current.delete(m);
+    for (const { module } of candidates) if (!sample.has(module)) waiting.add(module);
+    log(
+      `import-oml: ${members.length} capture(s) were rendered by Service Studio ${from}, this is ${studioVersion}: ` +
+        (different.has(from) ? "known to differ, reading all again" : `reading ${chosen.length} again to compare`)
+    );
+  }
+  await captureAll(bySize.filter((m) => !waiting.has(m)));
+  if (groups.size > 0) rmSync(join(scopeDir, "renderer-check"), { recursive: true, force: true });
+  for (const [from, members] of groups) {
+    const sampled = [...sample].filter(([, c]) => c.from === from);
+    const identical = !different.has(from) && sampled.every(([, c]) => c.same === true);
+    const differing = sampled.filter(([, c]) => c.same === false).map(([m]) => m);
+    base.rendererChecks.push({ from, to: studioVersion!, captures: members.length, sampled: sampled.length, identical, differing });
+    if (!identical && !different.has(from)) {
+      log(`import-oml: Service Studio ${from} and ${studioVersion} do not agree${differing.length > 0 ? ` (${differing.join(", ")})` : ""}: reading the other modules again`);
+    }
+    for (const m of members.filter((m) => waiting.has(m))) {
+      if (identical) writeSource(m, renderedBy.get(m));
+      else current.delete(m);
+    }
+  }
+  if (waiting.size > 0) await captureAll(bySize.filter((m) => waiting.has(m)));
 
   const order = new Map(scope.modules.map((m, i) => [m, i]));
   let built: ReextractResult | undefined;
@@ -513,12 +598,11 @@ export async function importOml(options: ImportOptions): Promise<ImportResult> {
       for (const module of again) {
         log(`import-oml: the saved capture of ${module} is unusable, reading the module again`);
         current.delete(module);
-        if (unverified.includes(module)) unverified.splice(unverified.indexOf(module), 1);
         modules.splice(modules.findIndex((m) => m.module === module), 1);
         done--;
       }
       changed.push(...again.filter((m) => !stale.includes(m)));
-      base.unchanged = current.size;
+      base.unchanged -= again.filter((m) => !stale.includes(m)).length;
       await mapLimit(again, options.parallel ?? 4, (module) => capture(module, true));
     }
   }

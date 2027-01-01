@@ -56,9 +56,11 @@ async function runImportOml(config: OsgraphConfig, options: Record<string, strin
       `import-oml '${result.scope}' (EXPERIMENTAL; reader ${result.omlVersion})`,
       `  ${result.added.length} added, ${result.changed.length} changed, ${result.unchanged} unchanged, ` +
         `${result.missing.length} missing, ${result.duplicates.length} duplicated, ${result.failed.length} failed`,
-      ...(result.unverified.length > 0
-        ? [`  ${result.unverified.length} reused capture(s) do not record their reader and Service Studio build`]
-        : []),
+      ...result.rendererChecks.map(
+        (c) =>
+          `  Service Studio ${c.from} -> ${c.to}: ${c.sampled} of ${c.captures} capture(s) read again to compare, ` +
+          (c.identical ? "no difference, the others kept" : "different, all read again")
+      ),
       ...result.missing.map((m) => `  MISSING    ${m}`),
       ...result.duplicates.map((d) => `  DUPLICATE  ${d.module}: ${d.files.join(", ")}`),
       ...result.failed.map((f) => `  FAILED     ${f.file}: ${f.message}`),

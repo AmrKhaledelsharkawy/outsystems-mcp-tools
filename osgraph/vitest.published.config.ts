@@ -25,6 +25,7 @@ export default defineConfig({
       "tests/graph.test.ts",
       "tests/graphify.test.ts",
       "tests/layers.test.ts",
+      "tests/moduleFacts.test.ts",
       "tests/oml.incremental.test.ts",
       "tests/query.ergonomics.test.ts",
       "tests/raw.test.ts",

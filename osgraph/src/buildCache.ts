@@ -16,11 +16,13 @@ import { fileURLToPath } from "node:url";
 import { extractModule, type ExtractedModule, type FlowNamedText, type NamedText, type RestMethodNamedText } from "./extract/index.js";
 import { parseSettings, settingReferences, type SettingsFile, type TextOwner } from "./extract/settings.js";
 import { buildModuleFlows, moduleFlowsPart, summarizeModuleFlows, type FlowsPartSummary } from "./flows/index.js";
+import type { ModuleFlows } from "./flows/types.js";
 import { resolveScopeArtifactPaths, writeFileAtomic } from "./graph/io.js";
+import { contentDigest, moduleFeatures } from "./moduleFacts.js";
 import type { RawManifestEntry, RawModuleCapture } from "./rebuild/raw.js";
 
 /** Bump when the entry layout changes. */
-const ENTRY_FORMAT = 1;
+const ENTRY_FORMAT = 2;
 
 export interface ModuleBuild {
   /** As `extractModule` returned it, before any scope-wide step. */
@@ -29,6 +31,8 @@ export interface ModuleBuild {
   /** The texts are reduced to the setting names in them. */
   owners: TextOwner[];
   flows: FlowsPartSummary;
+  /** The constructs the module contains, see `moduleFeatures`. */
+  features: string[];
   /** This module's element of `flows.json`, as the exact bytes to write. */
   flowsPart: Buffer;
 }
@@ -108,7 +112,13 @@ export function buildModule(capture: RawModuleCapture): ModuleBuild {
     }
   }
   const flows = buildModuleFlows(capture);
-  return { extracted, settings, owners, flows: summarizeModuleFlows(flows), flowsPart: moduleFlowsPart(flows) };
+  const features = moduleFeatures(manifest.moduleType, extracted, settings, flows);
+  return { extracted, settings, owners, flows: summarizeModuleFlows(flows), features, flowsPart: moduleFlowsPart(flows) };
+}
+
+/** `contentDigest` of a build, computed or cached. */
+export function buildDigest({ extracted, settings, owners, flowsPart }: ModuleBuild): string {
+  return contentDigest(extracted, settings, owners, JSON.parse(flowsPart.toString("utf8")) as ModuleFlows);
 }
 
 const sha256 = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
@@ -123,7 +133,7 @@ export function extractorFingerprint(): string {
   if (fingerprint !== undefined) return fingerprint;
   const here = dirname(fileURLToPath(import.meta.url));
   const isCode = (name: string): boolean => /\.(js|ts)$/.test(name) && !name.endsWith(".d.ts");
-  const files = readdirSync(here).filter((f) => /^(buildCache|reextract)\./.test(f) && isCode(f));
+  const files = readdirSync(here).filter((f) => /^(buildCache|moduleFacts|reextract)\./.test(f) && isCode(f));
   for (const dir of ["extract", "flows", "graph", "rebuild"]) {
     files.push(...readdirSync(join(here, dir)).filter(isCode).map((f) => `${dir}/${f}`));
   }

@@ -23,11 +23,28 @@ A build extracted and parsed every captured module again, although usually only 
    kind, name, UI flow and sha256 of every text) and of the extractor code itself. No version number has to
    be raised by hand. The capture clock is not part of it.
 4. **The reader and Studio builds belong to the capture, not to this cache.** `source.json` records the
-   reader's content fingerprint and the Service Studio version whose tool rendered the code; a change of
-   either reads the module again. Captures from before that record are kept, counted and reported.
+   reader's content fingerprint and the Service Studio version whose tool rendered the code. Another reader
+   build reads the module again. Another Studio build is settled by a sample, see below.
 5. **The capture is always read and verified first.** A cached result never hides a missing or damaged one.
 6. **A bad entry is no entry.** Each carries a hash of its own content. Unreadable, truncated, altered or
    foreign entries are computed again, and a cache that cannot be written never fails a build.
+
+## After a Service Studio update
+
+The code is rendered by a tool of Service Studio, so an update could change it although no module changed.
+Reading every module again would cost a cold import for each update. Instead:
+
+1. A sample of the saved captures is read again: modules that between them contain every construct the
+   extractor and the flow parser took from any of them, the largest module, and at least 20.
+2. Each is compared by content, ignoring the order in which the reader lists things.
+3. No difference: the other captures are kept and marked as checked for this build (`renderedBy` keeps the
+   real one). Any difference: every capture of the old build is read again.
+
+A difference is written to `renderer-check.json` before the sampled capture is replaced, so an interrupted
+run cannot forget it. Captures that do not name their builds are checked the same way, once.
+
+**Accepted risk:** a change that shows only in a combination no sampled module has goes unnoticed until the
+module is next published. Deleting `raw/` forces a full read.
 
 ## Consequences
 

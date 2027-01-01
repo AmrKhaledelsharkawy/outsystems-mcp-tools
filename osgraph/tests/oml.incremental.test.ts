@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { loadLayerRules } from "../src/layers/rules.js";
 import { readGraphCompleteness } from "../src/graph/io.js";
 import { fingerprintReader, headerBatches, importOml, type ImportOptions, type ImportResult, type OmlRunner } from "../src/oml/import.js";
+import { chooseSample } from "../src/oml/rendererCheck.js";
 import { rawModuleDir } from "../src/rebuild/raw.js";
 import { reextractScope } from "../src/reextract.js";
 import { computeGraphStatus } from "../src/status/graphStatus.js";
@@ -31,7 +32,7 @@ export function actionCode(callee?: string, disabled = false): string {
           `var producer = eSpace.References.Named("${producer}");`,
           `var callee = producer.ServerActions.Named("${target}");`,
           "call.Action = callee;",
-          `call.IsDisabled = ${disabled};`,
+          disabled ? "call.IsDisabled = true;" : "call.IsDisabled = false; // default value",
           "var end = go.CreateNode<OutSystems.Model.Logic.Nodes.IEndNode>().ConnectedBelow(call);"
         ]),
     "}"
@@ -53,6 +54,8 @@ class Workspace {
   /** Every reader call, as `verb file file ...`. */
   calls: string[] = [];
   version: Record<string, unknown> = { oml: "2.10.0", serviceStudio: "11.1" };
+  /** What this Service Studio build makes of a module's code. */
+  render = (code: string, _module: string): string => code;
   constructor() {
     dirs.push(this.root);
     mkdirSync(this.input);
@@ -80,7 +83,7 @@ class Workspace {
       return rows.length === 1 ? rows[0] : rows;
     }
     const m = JSON.parse(readFileSync(files[0], "utf8")) as FakeModule;
-    return { data: { Root: { ServerActions: [{ Name: "Go", ModelAPICode: actionCode(m.calls, m.disabled) }] } } };
+    return { data: { Root: { ServerActions: [{ Name: "Go", ModelAPICode: this.render(actionCode(m.calls, m.disabled), m.name) }] } } };
   };
   import(modules: string[], extra: Partial<ImportOptions> = {}): Promise<ImportResult> {
     return importOml({
@@ -251,7 +254,7 @@ describe("capture identity", () => {
 
   it("reuses a capture of the same file, reader build and Service Studio build", async () => {
     const w = await setup();
-    expect(await w.import([A], { readerFingerprint: "r1" })).toMatchObject({ unchanged: 1, unverified: [] });
+    expect(await w.import([A], { readerFingerprint: "r1" })).toMatchObject({ unchanged: 1, rendererChecks: [] });
     expect(w.queried()).toEqual([]);
   });
 
@@ -263,13 +266,15 @@ describe("capture identity", () => {
     expect(w.queried()).toEqual(["a.oml", "a.oml"]);
   });
 
-  it("keeps an older capture that records neither, and says so", async () => {
+  it("checks an older capture that records neither", async () => {
     const w = await setup();
     const path = join(rawModuleDir(w.out, "s", A), "source.json");
     const { sha256, omlVersion, adapterSchema } = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
     writeFileSync(path, JSON.stringify({ sha256, omlVersion, adapterSchema }));
-    expect(await w.import([A], { readerFingerprint: "r1" })).toMatchObject({ unchanged: 1, unverified: [A] });
-    expect(w.queried()).toEqual([]);
+    expect((await w.import([A], { readerFingerprint: "r1" })).rendererChecks).toEqual([
+      { from: "unknown", to: "11.1", captures: 1, sampled: 1, identical: true, differing: [] }
+    ]);
+    expect(w.queried()).toEqual(["a.oml"]);
   });
 
   it("fingerprints the executable and its libraries, and nothing else in the folder", () => {
@@ -282,5 +287,131 @@ describe("capture identity", () => {
     expect(fingerprintReader(exe)).toBe(before);
     writeFileSync(join(w.root, "core.dll"), "v2");
     expect(fingerprintReader(exe)).not.toBe(before);
+  });
+});
+
+describe("after a Service Studio update", () => {
+  const ALL = Array.from({ length: 30 }, (_, i) => `APP_DEMO_M${String(i).padStart(2, "0")}_BL`);
+  /** The only module with a disabled call, and a small one: size alone would not pick it. */
+  const RARE = ALL[21];
+  const updated = async (): Promise<Workspace> => {
+    const w = new Workspace();
+    ALL.forEach((name, i) =>
+      w.put(`${name}.oml`, {
+        name,
+        ...(i === 0 ? {} : { calls: `${ALL[0]}/Go` }),
+        disabled: name === RARE,
+        padding: "x".repeat(name === RARE ? 0 : 100 * i)
+      })
+    );
+    await w.import(ALL);
+    w.calls = [];
+    w.version = { oml: "2.10.0", serviceStudio: "11.2" };
+    return w;
+  };
+  const artifacts = (w: Workspace): string[] => ["graph.json", "flows.json"].map((f) => w.file(f));
+  const source = (w: Workspace, module: string): Record<string, unknown> =>
+    JSON.parse(readFileSync(join(rawModuleDir(w.out, "s", module), "source.json"), "utf8")) as Record<string, unknown>;
+
+  it("reads a sample, keeps the rest when nothing differs, and does not ask again", async () => {
+    const w = await updated();
+    const before = JSON.parse(w.file("graph.json")) as unknown;
+    const result = await w.import(ALL);
+    expect(w.queried()).toHaveLength(20);
+    expect(w.queried()).toContain(`${RARE}.oml`);
+    expect(result).toMatchObject({ written: true, changed: [], unchanged: 30 });
+    expect(result.rendererChecks).toEqual([{ from: "11.1", to: "11.2", captures: 30, sampled: 20, identical: true, differing: [] }]);
+    expect(JSON.parse(w.file("graph.json"))).toEqual(before);
+    const kept = ALL.find((m) => !w.queried().includes(`${m}.oml`)) as string;
+    expect(source(w, kept)).toMatchObject({ studioVersion: "11.2", renderedBy: "11.1" });
+    expect(source(w, RARE)).not.toHaveProperty("renderedBy");
+    expect(existsSync(join(w.out, "s", "renderer-check"))).toBe(false);
+
+    w.calls = [];
+    expect((await w.import(ALL)).rendererChecks).toEqual([]);
+    expect(w.queried()).toEqual([]);
+
+    w.version = { oml: "2.10.0", serviceStudio: "11.3" };
+    await w.import(ALL);
+    const keptTwice = ALL.filter((m) => source(w, m).renderedBy === "11.1");
+    expect(keptTwice.length).toBeGreaterThan(0);
+  });
+
+  it("reads everything again when one rare construct is written differently, like a cold import", async () => {
+    const w = await updated();
+    w.render = (code) => code.replace("call.IsDisabled = true;", "call.Enabled = false;");
+    const result = await w.import(ALL);
+    expect(w.queried().sort()).toEqual(ALL.map((m) => `${m}.oml`));
+    expect(result.rendererChecks).toEqual([{ from: "11.1", to: "11.2", captures: 30, sampled: 20, identical: false, differing: [RARE] }]);
+    const warm = artifacts(w);
+    rmSync(w.out, { recursive: true });
+    await w.import(ALL);
+    expect(artifacts(w)).toEqual(warm);
+  });
+
+  it("remembers a difference when the run stops before reading everything", async () => {
+    const w = await updated();
+    w.render = (code, module) => (module === RARE ? code.replace("IsDisabled = true", "IsDisabled = false") : code);
+    const stopped: OmlRunner = async (args) => {
+      if (args[0] === "query" && w.queried().length >= 20) throw new Error("stopped");
+      return w.run(args);
+    };
+    expect((await w.import(ALL, { run: stopped })).written).toBe(false);
+    w.calls = [];
+    const result = await w.import(ALL);
+    expect(w.queried()).toHaveLength(10); // all that still come from the old build, no sample
+    expect(result).toMatchObject({ written: true, rendererChecks: [{ sampled: 0, identical: false }] });
+    expect(w.edges()).toContain(`${RARE} > ${ALL[0]}/ServerAction/Go`);
+  });
+
+  it("neither keeps nor marks anything when a sampled module cannot be read", async () => {
+    const w = await updated();
+    const graph = w.file("graph.json");
+    const run: OmlRunner = async (args) => {
+      if (args[0] === "query" && args[1].includes(RARE)) throw new Error("no answer");
+      return w.run(args);
+    };
+    expect(await w.import(ALL, { run })).toMatchObject({ written: false, missing: [RARE] });
+    expect(w.file("graph.json")).toBe(graph);
+    expect(source(w, RARE)).toMatchObject({ studioVersion: "11.1" });
+  });
+
+  it("does not take another order of the same code for a difference", async () => {
+    const w = new Workspace();
+    w.put("a.oml", { name: ALL[0] });
+    const flow = (first: string, second: string): string =>
+      [
+        "(OutSystems.Model.IESpace eSpace) => {",
+        "/*** creating IServerAction 'Go' ***/",
+        'var go = eSpace.CreateServerAction("Go");',
+        "var start = go.CreateNode<OutSystems.Model.Logic.Nodes.IStartNode>();",
+        'var check = go.CreateNode<OutSystems.Model.Logic.Nodes.IIfNode>("Check").ConnectedBelow(start);',
+        'check.SetCondition("True");',
+        ...[first, second].map((n) => `var ${n} = go.CreateNode<OutSystems.Model.Logic.Nodes.IAssignNode>("${n}");`),
+        "check.TrueTarget = yes;",
+        "check.FalseTarget = no;",
+        "}"
+      ].join("\r\n");
+    w.render = () => flow("yes", "no");
+    await w.import([ALL[0]]);
+    w.version = { oml: "2.10.0", serviceStudio: "11.2" };
+    w.render = () => flow("no", "yes");
+    expect((await w.import([ALL[0]])).rendererChecks).toMatchObject([{ identical: true }]);
+    w.version = { oml: "2.10.0", serviceStudio: "11.3" };
+    w.render = () => flow("no", "yes").replace("check.TrueTarget = yes", "check.TrueTarget = no").replace("check.FalseTarget = no", "check.FalseTarget = yes");
+    expect((await w.import([ALL[0]])).rendererChecks).toMatchObject([{ identical: false, differing: [ALL[0]] }]);
+  });
+
+  it("chooses modules that cover every construct, the largest, and no fewer than the minimum", () => {
+    const modules = Array.from({ length: 100 }, (_, i) => ({ module: `m${i}`, bytes: 1000 * i, features: ["common", `f${i % 7}`] }));
+    modules[3].features.push("only here");
+    const sample = chooseSample(modules, 20);
+    expect(sample).toHaveLength(20);
+    expect(sample).toEqual(expect.arrayContaining(["m3", "m99"]));
+    const covered = new Set(modules.filter((m) => sample.includes(m.module)).flatMap((m) => m.features));
+    expect(covered).toEqual(new Set(modules.flatMap((m) => m.features)));
+    expect(chooseSample(modules, 1).length).toBeLessThan(10);
+    expect(chooseSample(modules.slice(0, 5), 20)).toHaveLength(5);
+    expect(chooseSample([], 20)).toEqual([]);
   });
 });
